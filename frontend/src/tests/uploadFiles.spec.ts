@@ -220,6 +220,7 @@ test('retains a worker read failure, aborts the in-flight PUT and ignores late w
     });
   });
   const running = uploadFiles(options());
+  //noinspection JSVoidFunctionReturnValueUsed it's not void, it's Promise<void>
   const failure = expect(running).rejects.toMatchObject({ phase: 'file-read', cause: { name: 'NotReadableError', message: 'private-file.mp4 unavailable' } });
   await waitFor(() => expect(packetSignal).toBeDefined());
   workers[0].onmessage?.({ data: { type: 'error', failure: { phase: 'file-read', name: 'NotReadableError', message: 'private-file.mp4 unavailable' } } });
