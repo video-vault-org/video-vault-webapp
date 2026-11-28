@@ -1,4 +1,5 @@
 import { encryptionPackets, pumpEncryption } from './encryptionPackets';
+import { serializeWorkerFailure, UploadError } from './uploadErrors';
 
 interface EncryptionRequest {
   type: 'encrypt';
@@ -33,13 +34,13 @@ worker.onmessage = (event) => {
         acknowledge = (received) => {
           acknowledge = undefined;
           if (received === end) resolve();
-          else reject(new Error('Invalid upload acknowledgement'));
+          else reject(new UploadError('packet-acknowledgement', new Error('Invalid upload acknowledgement')));
         };
         worker.postMessage({ type: 'packet', offset, data: packet.buffer }, [packet.buffer]);
       }),
     (bytes) => worker.postMessage({ type: 'progress', bytes })
   ).then(
     () => worker.postMessage({ type: 'done' }),
-    () => worker.postMessage({ type: 'error' })
+    (error: unknown) => worker.postMessage({ type: 'error', failure: serializeWorkerFailure(error) })
   );
 };

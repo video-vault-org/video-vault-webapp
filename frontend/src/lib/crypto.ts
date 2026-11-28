@@ -1,4 +1,5 @@
 import argon2 from 'argon2-browser/dist/argon2-bundled.min.js';
+import { UploadError } from './uploadErrors';
 import type { Keys, User, Video, Comment, CommentDto } from './types';
 
 const MEM_COST = 19 * 1024;
@@ -210,27 +211,36 @@ const encryptChunks = async function* (
   identity: string,
   keys: Pick<Keys, 'encryption'>
 ): AsyncGenerator<Uint8Array<ArrayBuffer>> {
-  const fileKey = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
-  yield bytes(await crypto.subtle.wrapKey('raw', fileKey, keys.encryption, 'AES-KW'));
-  const count = Math.max(1, Math.ceil(blob.size / CHUNK));
-  const usedIVs = new Set<string>();
-  const batchChunks = 32;
-  for (let first = 0; first < count; first += batchChunks) {
-    const batch = await blob.slice(first * CHUNK, (first + batchChunks) * CHUNK).arrayBuffer();
-    for (let i = first; i < Math.min(count, first + batchChunks); i++) {
-      let iv: Uint8Array<ArrayBuffer>;
-      do {
-        iv = random(12);
-      } while (usedIVs.has(base64(iv)));
-      usedIVs.add(base64(iv));
-      const start = (i - first) * CHUNK;
-      const encrypted = await crypto.subtle.encrypt(
-        { name: 'AES-GCM', iv, additionalData: aad(context, identity, i, count), tagLength: 128 },
-        fileKey,
-        new Uint8Array(batch, start, Math.min(CHUNK, batch.byteLength - start))
-      );
-      yield concat(iv, bytes(encrypted));
+  try {
+    const fileKey = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
+    yield bytes(await crypto.subtle.wrapKey('raw', fileKey, keys.encryption, 'AES-KW'));
+    const count = Math.max(1, Math.ceil(blob.size / CHUNK));
+    const usedIVs = new Set<string>();
+    const batchChunks = 32;
+    for (let first = 0; first < count; first += batchChunks) {
+      let batch: ArrayBuffer;
+      try {
+        batch = await blob.slice(first * CHUNK, (first + batchChunks) * CHUNK).arrayBuffer();
+      } catch (error) {
+        throw new UploadError('file-read', error);
+      }
+      for (let i = first; i < Math.min(count, first + batchChunks); i++) {
+        let iv: Uint8Array<ArrayBuffer>;
+        do {
+          iv = random(12);
+        } while (usedIVs.has(base64(iv)));
+        usedIVs.add(base64(iv));
+        const start = (i - first) * CHUNK;
+        const encrypted = await crypto.subtle.encrypt(
+          { name: 'AES-GCM', iv, additionalData: aad(context, identity, i, count), tagLength: 128 },
+          fileKey,
+          new Uint8Array(batch, start, Math.min(CHUNK, batch.byteLength - start))
+        );
+        yield concat(iv, bytes(encrypted));
+      }
     }
+  } catch (error) {
+    throw error instanceof UploadError ? error : new UploadError('encryption', error);
   }
 };
 

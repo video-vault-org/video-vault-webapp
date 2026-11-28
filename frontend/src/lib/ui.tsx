@@ -1,3 +1,4 @@
+import { UploadError } from './uploadErrors';
 import {
   createContext,
   useContext,
@@ -39,8 +40,26 @@ const LanguageProvider = function ({ children }: { children: ReactNode }) {
 
 const useLanguage = () => useContext(LanguageContext);
 
-const errorText = (error: unknown, t: T) =>
-  error instanceof ApiError
+const errorText = function (error: unknown, t: T) {
+  if (error instanceof UploadError) {
+    if (error.phase === 'file-read') {
+      return t(
+        'Die Videodatei oder das Vorschaubild konnte nicht gelesen werden. Bitte eine vollständig lokal gespeicherte Datei auswählen und erneut versuchen.',
+        'The video or thumbnail could not be read. Select a file that is fully stored on this device and try again.'
+      );
+    }
+    if (error.phase === 'packet-response' || error.phase === 'packet-acknowledgement') {
+      return t(
+        'Die Upload-Bestätigung konnte nicht gelesen oder geprüft werden. Bitte Verbindung prüfen und erneut versuchen.',
+        'The upload acknowledgement could not be read or verified. Check the connection and try again.'
+      );
+    }
+    return t(
+      'Die Datei konnte nicht verschlüsselt oder vom Upload-Worker verarbeitet werden. Bitte erneut versuchen. Fehlerdetails stehen in der Browser-Konsole.',
+      'The file could not be encrypted or processed by the upload worker. Please try again. Error details are available in the browser console.'
+    );
+  }
+  return error instanceof ApiError
     ? error.status === 401
       ? t('Abgelaufene Anmeldung, falsche Zugangsdaten oder aktive Sperre.', 'Expired login, invalid credentials or active lock.')
       : error.status === 403
@@ -111,6 +130,7 @@ const errorText = (error: unknown, t: T) =>
                               'Vorgang fehlgeschlagen. Bitte Verbindung, Passwort und Daten prüfen.',
                               'Operation failed. Check the connection, password and data.'
                             );
+};
 
 const useTask = function () {
   const { t } = useLanguage();

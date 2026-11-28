@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { Buffer } from 'node:buffer';
 import { encryptionPackets, pumpEncryption } from '../lib/encryptionPackets';
 import { CHUNK, createKeys, decrypt, encryptedFileSize, layout } from '../lib/crypto';
@@ -64,4 +64,27 @@ test('rejects invalid packet sizes and computes multi-GiB lengths without alloca
     const iterator = encryptionPackets(new Blob(), 'video', 'v.video', keys.encryption, size);
     await expect(iterator.next()).rejects.toThrow('Invalid packet size');
   }
+});
+
+test('preserves file read failures before another packet can be produced', async () => {
+  const keys = await createKeys();
+  const cause = new DOMException('File is no longer readable', 'NotReadableError');
+  const file = new Blob(['video']);
+  const original = file.slice.bind(file);
+  file.slice = (...args) => {
+    const part = original(...args);
+    part.arrayBuffer = async () => { throw cause; };
+    return part;
+  };
+  const packets = encryptionPackets(file, 'video', 'v.video', keys.encryption, 8192);
+  await expect(packets.next()).rejects.toMatchObject({ phase: 'file-read', cause });
+});
+
+
+test('distinguishes Web Crypto failures from source-file read errors and preserves their cause', async () => {
+  const keys = await createKeys();
+  const cause = new DOMException('Encryption failed', 'OperationError');
+  vi.spyOn(crypto.subtle, 'encrypt').mockRejectedValueOnce(cause);
+  const packets = encryptionPackets(new Blob(['video']), 'video', 'v.video', keys.encryption, 8192);
+  await expect(packets.next()).rejects.toMatchObject({ phase: 'encryption', cause });
 });
