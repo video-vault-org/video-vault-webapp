@@ -376,6 +376,22 @@ textarea {
   color: inherit;
   min-height: 42px;
 }
+.password-input {
+  position: relative;
+}
+.password-input input:not([type='checkbox']) {
+  padding-right: 3.25rem;
+}
+.password-toggle {
+  position: absolute;
+  right: 0.25rem;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 2.5rem;
+  height: 2.5rem;
+  padding: 0;
+  border: 0;
+}
 input[type='checkbox'] {
   margin-right: 0.4rem;
 }

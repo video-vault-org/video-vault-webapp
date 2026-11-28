@@ -111,6 +111,9 @@ test('uses the invitation temporary password in the required current-password fi
     />
   );
   expect(screen.getByLabelText('Aktuelles Passwort')).toHaveValue('TemporaryPassword123!');
+  expect(screen.getByLabelText('Aktuelles Passwort')).toHaveAttribute('type', 'password');
+  expect(screen.getByLabelText('Aktuelles Passwort').closest('.field')?.querySelector('button')).toBeNull();
+  expect(screen.getAllByRole('button', { name: 'Passwort anzeigen' })).toHaveLength(2);
   expect(screen.getByLabelText('Aktuelles Passwort')).toBeRequired();
 });
 

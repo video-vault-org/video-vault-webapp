@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { PasswordInput } from './PasswordInput';
 import { ApiError, clearSession, json } from '../lib/api';
 import { loginHash, passwordAttributes, unlock } from '../lib/crypto';
 import { inviteLink, passwordProblems, pwned, temporaryPassword } from '../lib/password';
@@ -81,8 +82,8 @@ const PasswordChange = function ({
         )}
       </p>
       <Field label={t('Aktuelles Passwort', 'Current password')}>
-        <input
-          type="password"
+        <PasswordInput
+          allowReveal={!initialCurrentPassword}
           required
           maxLength={4096}
           autoComplete="current-password"
@@ -91,8 +92,7 @@ const PasswordChange = function ({
         />
       </Field>
       <Field label={t('Neues Passwort', 'New password')}>
-        <input
-          type="password"
+        <PasswordInput
           required
           minLength={12}
           maxLength={4096}
@@ -102,8 +102,7 @@ const PasswordChange = function ({
         />
       </Field>
       <Field label={t('Passwort wiederholen', 'Repeat password')}>
-        <input
-          type="password"
+        <PasswordInput
           required
           autoComplete="new-password"
           value={repeat}
@@ -198,8 +197,7 @@ const Account = function ({
             'Current password to derive the new login hash'
           )}
         >
-          <input
-            type="password"
+          <PasswordInput
             required
             autoComplete="current-password"
             value={password}
@@ -251,8 +249,7 @@ const Account = function ({
         <Field
           label={t('Aktuelles Passwort zum Löschen des Kontos', 'Current password to delete your account')}
         >
-          <input
-            type="password"
+          <PasswordInput
             required
             maxLength={4096}
             autoComplete="current-password"
@@ -431,8 +428,7 @@ const UserManagement = function ({
               {(selected || create) && (
                 <>
                   <Field label={t('Dein aktuelles Admin-Passwort', 'Your current admin password')}>
-                    <input
-                      type="password"
+                    <PasswordInput
                       autoComplete="current-password"
                       maxLength={4096}
                       required

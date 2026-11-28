@@ -12,6 +12,7 @@ import { VideoOverlay } from './components/VideoOverlay';
 import { VideoForm } from './components/VideoForm';
 import { Account, PasswordChange, UserManagement } from './components/Accounts';
 import { ThemeSelect } from './components/ThemeSelect';
+import { PasswordInput } from './components/PasswordInput';
 
 const WEBSITE = 'https://video-vault.de/';
 const SECURITY = 'https://video-vault.de/SECURITY-ARCHITECTURE.html';
@@ -120,8 +121,7 @@ const Login = function ({
           )}
           {!invitation && (
             <Field label={t('Passwort', 'Password')}>
-              <input
-                type="password"
+              <PasswordInput
                 autoComplete="current-password"
                 required
                 value={password}
