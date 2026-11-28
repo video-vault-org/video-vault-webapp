@@ -1,11 +1,11 @@
 import { beforeEach, expect, test, vi } from 'vitest';
-import { render, screen, waitFor, act } from '@testing-library/react';
+import { render, screen, waitFor, act, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import App from '../App';
 import { config, video } from './fixtures';
 import { BOOTSTRAP, SESSION, clearSession } from '../lib/api';
 import * as cache from '../lib/cache';
-import { createKeys, passwordAttributes, unlock, verify, decryptText } from '../lib/crypto';
+import { createKeys, passwordAttributes, unlock, verify, decryptText, loginHash } from '../lib/crypto';
 
 vi.mock('../lib/crypto', async () => {
   const actual = await vi.importActual('../lib/crypto');
@@ -249,4 +249,36 @@ test.each([['Abmelden', '/api/logout'], ['Überall abmelden', '/api/logout-every
   await screen.findByRole('button', { name: 'Anmelden' });
   expect(calls).toContain(path);
   expect(localStorage.getItem(SESSION)).toBeNull();
+});
+
+
+test.each([[' reader ', 'reader'], ['reader\u00a0', 'reader'], ['  Reader Name  ', 'Reader Name']])('removes autofill whitespace before login and derives the proof from the same username: %j', async (value, expected) => {
+  const actor = userEvent.setup();
+  render(<App />);
+  const input = await screen.findByLabelText('Benutzername');
+  expect(input).toHaveAttribute('autocapitalize', 'none');
+  expect(input).toHaveAttribute('autocorrect', 'off');
+  expect(input).toHaveAttribute('spellcheck', 'false');
+  fireEvent.change(input, { target: { value } });
+  fireEvent.blur(input);
+  expect(input).toHaveValue(expected);
+  await actor.type(screen.getByLabelText('Passwort'), ' SomePassword1! ');
+  await actor.click(screen.getByRole('button', { name: 'Anmelden' }));
+  await screen.findByRole('heading', { name: 'A walk' });
+  expect(loginHash).toHaveBeenCalledWith(' SomePassword1! ', expected, config.instanceSalt);
+  const login = vi.mocked(fetch).mock.calls.find(([path]) => String(path) === '/login');
+  expect(JSON.parse(String(login?.[1]?.body))).toEqual({ username: expected, loginHash: 'login-hash' });
+});
+
+test('also trims the actual form value when browser autofill bypasses React change events', async () => {
+  const actor = userEvent.setup();
+  render(<App />);
+  const input = await screen.findByLabelText('Benutzername') as HTMLInputElement;
+  await actor.type(screen.getByLabelText('Passwort'), 'SomePassword1!');
+  input.value = ' reader ';
+  fireEvent.submit(input.closest('form')!);
+  await screen.findByRole('heading', { name: 'A walk' });
+  expect(loginHash).toHaveBeenCalledWith('SomePassword1!', 'reader', config.instanceSalt);
+  const login = vi.mocked(fetch).mock.calls.find(([path]) => String(path) === '/login');
+  expect(JSON.parse(String(login?.[1]?.body)).username).toBe('reader');
 });

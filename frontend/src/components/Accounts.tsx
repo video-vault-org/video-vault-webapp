@@ -168,13 +168,15 @@ const Account = function ({
       <form
         onSubmit={(e) => {
           e.preventDefault();
+          const normalizedUsername = String(new FormData(e.currentTarget).get('username') ?? username).trim();
+          setUsername(normalizedUsername);
           void task.run(async () => {
             await unlock(password, user);
             try {
               await json(
-                `/api/user/change/username/${encodeURIComponent(username)}`,
+                `/api/user/change/username/${encodeURIComponent(normalizedUsername)}`,
                 {
-                  loginHash: await loginHash(password, username, config.instanceSalt),
+                  loginHash: await loginHash(password, normalizedUsername, config.instanceSalt),
                   oldLoginHash: await loginHash(password, user.username, config.instanceSalt)
                 },
                 'PATCH'
@@ -189,7 +191,17 @@ const Account = function ({
         }}
       >
         <Field label={t('Benutzername', 'Username')}>
-          <input required minLength={3} value={username} onChange={(e) => setUsername(e.target.value)} />
+          <input
+            name="username"
+            required
+            minLength={3}
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            value={username}
+            onBlur={(e) => setUsername(e.target.value.trim())}
+            onChange={(e) => setUsername(e.target.value)}
+          />
         </Field>
         <Field
           label={t(
@@ -367,14 +379,16 @@ const UserManagement = function ({
             <form
               onSubmit={(e) => {
                 e.preventDefault();
+                const normalizedUsername = String(new FormData(e.currentTarget).get('username') ?? username).trim();
+                setUsername(normalizedUsername);
                 void task.run(() =>
                   withAdminPassword(async (oldLoginHash) => {
-                    if (selected?.userId === current.userId && username !== selected.username)
+                    if (selected?.userId === current.userId && normalizedUsername !== selected.username)
                       throw new Error('own-username');
                     if (create) {
                       const user: User = {
                         userId: crypto.randomUUID(),
-                        username,
+                        username: normalizedUsername,
                         displayName: name,
                         ...roles,
                         userKey: '',
@@ -395,8 +409,8 @@ const UserManagement = function ({
                             { [role]: roles[role], oldLoginHash },
                             'PATCH'
                           );
-                      if (username !== selected.username) {
-                        await issue(selected, 'reset', oldLoginHash, username);
+                      if (normalizedUsername !== selected.username) {
+                        await issue(selected, 'reset', oldLoginHash, normalizedUsername);
                       }
                     }
                     await updated();
@@ -413,7 +427,12 @@ const UserManagement = function ({
                 <input
                   required
                   minLength={3}
+                  name="username"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
                   value={username}
+                  onBlur={(e) => setUsername(e.target.value.trim())}
                   onChange={(e) => setUsername(e.target.value)}
                 />
               </Field>

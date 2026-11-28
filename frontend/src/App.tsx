@@ -72,12 +72,14 @@ const Login = function ({
         <form
           onSubmit={(e) => {
             e.preventDefault();
+            const normalizedUsername = String(new FormData(e.currentTarget).get('username') ?? username).trim();
+            setUsername(normalizedUsername);
             void task.run(async () => {
               let user = cached;
               if (!user) {
                 await json('/login', {
-                  username,
-                  loginHash: await loginHash(password, username, config.instanceSalt)
+                  username: normalizedUsername,
+                  loginHash: await loginHash(password, normalizedUsername, config.instanceSalt)
                 });
                 user = await json<User>('/api/user/me');
               }
@@ -111,10 +113,15 @@ const Login = function ({
           {!cached && (
             <Field label={t('Benutzername', 'Username')}>
               <input
+                name="username"
                 autoComplete="username"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 value={username}
                 required
                 minLength={3}
+                onBlur={(e) => setUsername(e.target.value.trim())}
                 onChange={(e) => setUsername(e.target.value)}
               />
             </Field>

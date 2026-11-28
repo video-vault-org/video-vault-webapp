@@ -1,5 +1,5 @@
 import { beforeEach, expect, test, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Account, PasswordChange, UserManagement } from '../components/Accounts';
 import { LanguageProvider } from '../lib/ui';
@@ -132,7 +132,9 @@ test('sends both the current and renamed username proofs when changing the own u
     />
   );
   await actor.clear(screen.getByLabelText('Benutzername'));
-  await actor.type(screen.getByLabelText('Benutzername'), 'renamed');
+  await actor.type(screen.getByLabelText('Benutzername'), '  renamed  ');
+  await actor.tab();
+  expect(screen.getByLabelText('Benutzername')).toHaveValue('renamed');
   await actor.type(
     screen.getByLabelText('Aktuelles Passwort zur Neuberechnung des Login-Hashes'),
     'OldPassword123!'
@@ -202,7 +204,9 @@ test('uses the acting admin username for the reset proof and clears the entered 
 test('sends the admin proof for both steps of renaming and resetting another user', async () => {
   const { actor } = await openManagement();
   await actor.clear(screen.getByLabelText('Benutzername'));
-  await actor.type(screen.getByLabelText('Benutzername'), 'renamed');
+  await actor.type(screen.getByLabelText('Benutzername'), '  renamed  ');
+  await actor.tab();
+  expect(screen.getByLabelText('Benutzername')).toHaveValue('renamed');
   expect(screen.getByLabelText('Dein aktuelles Admin-Passwort')).toBeRequired();
   await actor.type(screen.getByLabelText('Dein aktuelles Admin-Passwort'), 'AdminPassword123!');
   await actor.click(screen.getByRole('button', { name: 'Speichern' }));
@@ -236,7 +240,9 @@ test('protects creating an account with the acting admin proof', async () => {
   await actor.click(screen.getByRole('button', { name: 'Nutzer hinzufügen' }));
   expect(screen.getByLabelText('Dein aktuelles Admin-Passwort')).toBeRequired();
   await actor.type(screen.getByLabelText('Anzeigename'), 'New member');
-  await actor.type(screen.getByLabelText('Benutzername'), 'new-member');
+  await actor.type(screen.getByLabelText('Benutzername'), '  new-member  ');
+  await actor.tab();
+  expect(screen.getByLabelText('Benutzername')).toHaveValue('new-member');
   await actor.type(screen.getByLabelText('Dein aktuelles Admin-Passwort'), 'AdminPassword123!');
   await actor.click(screen.getByRole('button', { name: 'Speichern' }));
   await screen.findByLabelText('Einladungs- oder Reset-Link');
@@ -244,6 +250,10 @@ test('protects creating an account with the acting admin proof', async () => {
     '/api/user/add',
     expect.objectContaining({ username: 'new-member', oldLoginHash: 'old-proof' })
   );
+  expect(passwordAttributes).toHaveBeenCalledWith(expect.any(String), 'new-member', config.instanceSalt, keys);
+  const link = screen.getByLabelText('Einladungs- oder Reset-Link') as HTMLInputElement;
+  const payload = JSON.parse(atob(link.value.split('#')[1].replace(/-/g, '+').replace(/_/g, '/')));
+  expect(payload.username).toBe('new-member');
 });
 
 test('protects display-name and role updates with one entered admin password', async () => {
@@ -330,4 +340,20 @@ test.each([403, 500])('failed own-account deletion (HTTP %i) keeps the user sign
   if (status === 403) expect(error).toHaveTextContent('aktuelle Passwort ist falsch');
   expect(logout).not.toHaveBeenCalled();
   expect(password).toHaveValue('WrongPassword123!');
+});
+
+
+test('autofill whitespace around an unchanged admin-managed username does not trigger a rename or password reset', async () => {
+  const { actor } = await openManagement();
+  const input = screen.getByLabelText('Benutzername') as HTMLInputElement;
+  expect(input).toHaveAttribute('autocapitalize', 'none');
+  expect(input).toHaveAttribute('autocorrect', 'off');
+  expect(input).toHaveAttribute('spellcheck', 'false');
+  await actor.type(screen.getByLabelText('Dein aktuelles Admin-Passwort'), 'AdminPassword123!');
+  input.value = ' target ';
+  fireEvent.submit(input.closest('form')!);
+  await screen.findByRole('button', { name: /Target/ });
+  expect(passwordAttributes).not.toHaveBeenCalled();
+  expect(vi.mocked(json).mock.calls.some(([path]) => String(path).includes('/change/username/') || String(path).includes('/change/password/'))).toBe(false);
+  expect(screen.queryByLabelText('Einladungs- oder Reset-Link')).not.toBeInTheDocument();
 });
