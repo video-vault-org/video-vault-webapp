@@ -1,5 +1,5 @@
 import { beforeEach, expect, test, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Account, PasswordChange, UserManagement } from '../components/Accounts';
 import { LanguageProvider } from '../lib/ui';
@@ -151,7 +151,8 @@ test('sends both the current and renamed username proofs when changing the own u
   expect(localStorage.getItem(SESSION)).toBeNull();
 });
 
-const openManagement = async function () {
+const openManagement = async function (language: 'de' | 'en' = 'de') {
+  localStorage.setItem('videovault.language', language);
   const administrator = {
     ...user,
     userId: 'admin',
@@ -172,7 +173,9 @@ const openManagement = async function () {
     path === '/api/user/all' ? [administrator, target] : undefined
   );
   render(
-    <UserManagement current={administrator} keys={keys} config={config} close={vi.fn()} updated={vi.fn()} />
+    <LanguageProvider>
+      <UserManagement current={administrator} keys={keys} config={config} close={vi.fn()} updated={vi.fn()} />
+    </LanguageProvider>
   );
   const actor = userEvent.setup();
   await actor.click(await screen.findByRole('button', { name: /Target/ }));
@@ -356,4 +359,58 @@ test('autofill whitespace around an unchanged admin-managed username does not tr
   expect(passwordAttributes).not.toHaveBeenCalled();
   expect(vi.mocked(json).mock.calls.some(([path]) => String(path).includes('/change/username/') || String(path).includes('/change/password/'))).toBe(false);
   expect(screen.queryByLabelText('Einladungs- oder Reset-Link')).not.toBeInTheDocument();
+});
+
+
+const accessLink = async function (language: 'de' | 'en', type: 'invite' | 'reset') {
+  const { actor } = await openManagement(language);
+  if (type === 'invite') {
+    await actor.click(screen.getByRole('button', { name: language === 'de' ? 'Nutzer hinzufügen' : 'Add user' }));
+    await actor.type(screen.getByLabelText(language === 'de' ? 'Anzeigename' : 'Display name'), 'New member');
+    await actor.type(screen.getByLabelText(language === 'de' ? 'Benutzername' : 'Username'), 'new-member');
+  }
+  await actor.type(screen.getByLabelText(language === 'de' ? 'Dein aktuelles Admin-Passwort' : 'Your current admin password'), 'AdminPassword123!');
+  await actor.click(screen.getByRole('button', { name: type === 'invite' ? (language === 'de' ? 'Speichern' : 'Save') : (language === 'de' ? 'Passwort zurücksetzen & Link erzeugen' : 'Reset password & create link') }));
+  const input = await screen.findByLabelText(language === 'de' ? 'Einladungs- oder Reset-Link' : 'Invitation or reset link') as HTMLTextAreaElement;
+  return { actor, input };
+};
+
+test.each([['de', 'invite'], ['de', 'reset'], ['en', 'invite'], ['en', 'reset']] as const)('confirms copying a %s %s link only after clipboard writing succeeds', async (language, type) => {
+  const { actor, input } = await accessLink(language, type);
+  let complete: (() => void) | undefined;
+  const write = vi.spyOn(navigator.clipboard, 'writeText').mockImplementation(() => new Promise<void>((resolve) => { complete = resolve; }));
+  const before = vi.mocked(json).mock.calls.length;
+  const button = screen.getByRole('button', { name: language === 'de' ? 'Link kopieren' : 'Copy link' });
+  await actor.click(button);
+  expect(write).toHaveBeenCalledWith(input.value);
+  expect(button).toBeDisabled();
+  expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  await act(async () => { complete!(); });
+  expect(await screen.findByRole('status')).toHaveTextContent(language === 'de' ? 'Link wurde kopiert.' : 'Link copied.');
+  expect(button).toBeEnabled();
+  expect(vi.mocked(json).mock.calls).toHaveLength(before);
+});
+
+test('a failed second clipboard write clears the success message and explains manual copying', async () => {
+  const { actor } = await accessLink('de', 'reset');
+  const write = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+  const button = screen.getByRole('button', { name: 'Link kopieren' });
+  await actor.click(button);
+  expect(await screen.findByRole('status')).toHaveTextContent('Link wurde kopiert.');
+  write.mockRejectedValue(new DOMException('Clipboard denied', 'NotAllowedError'));
+  await actor.click(button);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Bitte kopiere ihn manuell aus dem Textfeld.');
+  expect(screen.queryByRole('status')).not.toBeInTheDocument();
+});
+
+test('a newly generated reset link is not marked as already copied', async () => {
+  const { actor, input } = await accessLink('de', 'reset');
+  vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+  await actor.click(screen.getByRole('button', { name: 'Link kopieren' }));
+  expect(await screen.findByRole('status')).toHaveTextContent('Link wurde kopiert.');
+  const previous = input.value;
+  await actor.type(screen.getByLabelText('Dein aktuelles Admin-Passwort'), 'AdminPassword123!');
+  await actor.click(screen.getByRole('button', { name: 'Passwort zurücksetzen & Link erzeugen' }));
+  await waitFor(() => expect(input.value).not.toBe(previous));
+  expect(screen.queryByRole('status')).not.toBeInTheDocument();
 });

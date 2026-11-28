@@ -41,6 +41,9 @@ const LanguageProvider = function ({ children }: { children: ReactNode }) {
 const useLanguage = () => useContext(LanguageContext);
 
 const errorText = function (error: unknown, t: T) {
+  if (error instanceof Error && error.message === 'clipboard') {
+    return t('Der Link konnte nicht kopiert werden. Bitte kopiere ihn manuell aus dem Textfeld.', 'The link could not be copied. Please copy it manually from the text field.');
+  }
   if (error instanceof UploadError) {
     if (error.phase === 'file-read') {
       return t(

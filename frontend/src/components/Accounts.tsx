@@ -299,6 +299,7 @@ const UserManagement = function ({
     [username, setUsername] = useState(''),
     [roles, setRoles] = useState({ admin: false, editor: false, moderator: false }),
     [link, setLink] = useState(''),
+    [copiedLink, setCopiedLink] = useState(''),
     [warning, setWarning] = useState(''),
     [adminPassword, setAdminPassword] = useState('');
 
@@ -321,6 +322,7 @@ const UserManagement = function ({
       moderator: user?.moderator ?? false
     });
     setLink('');
+    setCopiedLink('');
     setAdminPassword('');
   };
 
@@ -542,14 +544,23 @@ const UserManagement = function ({
                 aria-label={t('Einladungs- oder Reset-Link', 'Invitation or reset link')}
               />
               <button
-                onClick={() =>
+                type="button"
+                disabled={task.pending}
+                onClick={() => {
+                  setCopiedLink('');
                   void task.run(async () => {
-                    await navigator.clipboard.writeText(link);
-                  })
-                }
+                    try {
+                      await navigator.clipboard.writeText(link);
+                    } catch {
+                      throw new Error('clipboard');
+                    }
+                    setCopiedLink(link);
+                  });
+                }}
               >
                 {t('Link kopieren', 'Copy link')}
               </button>
+              {copiedLink === link && <p role="status">{t('Link wurde kopiert.', 'Link copied.')}</p>}
             </section>
           )}
         </div>
