@@ -184,7 +184,7 @@ test('reads full ciphertext chunks but returns exactly a cross-boundary plaintex
     `bytes=40-${40 + 2 * STRIDE - 1}`
   );
   cipher[40 + STRIDE + 15] ^= 1;
-  await expect(media.read(CHUNK, CHUNK + 1)).rejects.toThrow();
+  await expect(media.read(CHUNK, CHUNK + 1)).rejects.toMatchObject({ phase: 'decryption', reason: 'decryption' });
 });
 
 test('fetches only one block ahead before decrypting and reuses that ciphertext for the following read', async () => {
@@ -243,4 +243,25 @@ test('cancelling a stream aborts an outstanding prefetch without affecting anoth
   expect(prefetchedSignal?.aborted).toBe(true);
   expect(await media.read(0, CHUNK - 1, 'second')).toEqual(plain.slice(0, CHUNK));
   media.dispose();
+});
+
+
+test.each(['request', 'headers', 'body', 'length'])('preserves the phase of a download %s failure', async (failure) => {
+  const plain = new Uint8Array([1, 2, 3]);
+  const cipher = bytes(await (await encrypt(new Blob([plain]), 'video', 'v.video', keys)).arrayBuffer());
+  vi.mocked(request).mockImplementation(async (_path, init) => {
+    if (init?.method === 'HEAD') return new Response(null, { headers: { 'Content-Length': String(cipher.length), 'X-Video-Transfer': 'transfer' } });
+    return new Response(cipher.slice(0, 40), { status: 206, headers: { 'Content-Range': `bytes 0-39/${cipher.length}` } });
+  });
+  const media = await openMedia({ videoId: 'v', videoMimeType: 'video/mp4' } as Video, keys);
+  vi.mocked(request).mockImplementation(async () => {
+    if (failure === 'request') throw new TypeError('private network details');
+    const body = failure === 'body' ? new ReadableStream({ start(controller) { controller.error(new TypeError('private body details')); } }) : cipher.slice(40, failure === 'length' ? 41 : undefined);
+    return new Response(body, { status: failure === 'headers' ? 200 : 206, headers: { 'Content-Range': `bytes 40-${cipher.length - 1}/${cipher.length}` } });
+  });
+  try {
+    await expect(media.read(0, 2)).rejects.toMatchObject({ phase: failure === 'request' ? 'request' : 'response', reason: failure === 'headers' ? 'range' : failure === 'length' ? 'length' : 'network' });
+  } finally {
+    media.dispose();
+  }
 });

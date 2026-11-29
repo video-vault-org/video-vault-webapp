@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { mediaUrl, clearMedia, installMediaBridge, startDownload, downloadSnapshot } from '../lib/mediaBridge';
 import { openMedia } from '../lib/ranges';
+import { DownloadError } from '../lib/downloadErrors';
 import { errorText } from '../lib/ui';
 import type { Keys, PlainVideo } from '../lib/types';
 
@@ -162,6 +163,7 @@ test('closing the overlay cancels its download, releases the reader and rejects 
   expect(reader.read).toHaveBeenCalledOnce();
   await workerMessage({ type: 'vault:download', downloadId: job.id, status: 'complete', received: 100, total: 100 });
   expect(downloadSnapshot()[0].status).toBe('cancelled');
+  expect(console.error).not.toHaveBeenCalled();
   cleanup();
 });
 
@@ -185,6 +187,7 @@ test('an incomplete completion message becomes an explicit error', async () => {
   const job = downloadSnapshot()[0];
   await workerMessage({ type: 'vault:download', downloadId: job.id, status: 'complete', received: 12, total: 100 });
   expect(downloadSnapshot()[0].status).toBe('error');
+  expect(console.error).toHaveBeenCalledWith('Video download failed', expect.objectContaining({ phase: 'validation', reason: 'length', receivedBytes: 12, expectedBytes: 100 }));
   cleanup();
 });
 
@@ -215,6 +218,7 @@ test('a missing worker acknowledgement warns and closing the overlay releases th
   worker.postMessage.mockImplementation(() => {});
   await vi.advanceTimersByTimeAsync(15_000);
   expect(downloadSnapshot()[0]).toMatchObject({ status: 'error', reason: 'worker-unavailable' });
+  expect(console.error).toHaveBeenCalledExactlyOnceWith('Video download failed', expect.objectContaining({ phase: 'worker', reason: 'worker-unavailable', receivedBytes: 0, expectedBytes: 100 }));
   expect(reader.dispose).not.toHaveBeenCalled();
   view.dispose();
   expect(reader.dispose).toHaveBeenCalledOnce();
@@ -244,6 +248,39 @@ test('an unexpected worker takeover cancels the download and releases its reader
   startDownload(view.url);
   listeners.get('controllerchange')!();
   expect(downloadSnapshot()[0]).toMatchObject({ status: 'error', reason: 'worker-changed' });
+  expect(console.error).toHaveBeenCalledExactlyOnceWith('Video download failed', expect.objectContaining({ phase: 'worker', reason: 'worker-changed', receivedBytes: 0, expectedBytes: 100 }));
   expect(reader.dispose).toHaveBeenCalledOnce();
+  cleanup();
+});
+
+
+test.each([503, 401])('logs request failures once with HTTP status %s and counters, without private data', async (status) => {
+  const cleanup = installMediaBridge();
+  const cause = Object.assign(new TypeError('private-key private-password private-title https://secret.invalid'), { status, body: 'private-content' });
+  const reader = { size: 100, mime: 'video/mp4', read: vi.fn(async () => {
+    if (status === 401) clearMedia();
+    throw new DownloadError('request', 'network', cause);
+  }), cancel: vi.fn(), dispose: vi.fn() };
+  vi.mocked(openMedia).mockResolvedValueOnce(reader);
+  const view = await mediaUrl(video, keys);
+  startDownload(view.url);
+  const job = downloadSnapshot()[0];
+  await workerMessage({ type: 'vault:download', downloadId: job.id, status: 'progress', received: 25, total: 100 });
+  const port = { postMessage: vi.fn() };
+  await workerMessage({ type: 'vault:range', url: new URL(view.url + '?download=' + job.id, location.origin).href, from: 25, to: 99, streamId: 'failed' }, [port]);
+  await workerMessage({ type: 'vault:download', downloadId: job.id, status: 'error', reason: 'DownloadError', received: 25, total: 100 });
+  expect(console.error).toHaveBeenCalledExactlyOnceWith('Video download failed', { phase: 'request', reason: 'http', errorName: 'TypeError', httpStatus: status, receivedBytes: 25, expectedBytes: 100 });
+  expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toMatch(/private-|secret.invalid|My video|v1|owner/);
+  cleanup();
+});
+
+test('logs a decryption failure with a safe error name instead of its message or stack', async () => {
+  const cleanup = installMediaBridge();
+  vi.mocked(openMedia).mockResolvedValueOnce({ size: 100, mime: 'video/mp4', read: vi.fn().mockRejectedValue(new DownloadError('decryption', 'decryption', new DOMException('private plaintext and keys', 'OperationError'))), cancel: vi.fn(), dispose: vi.fn() });
+  const view = await mediaUrl(video, keys);
+  startDownload(view.url);
+  const job = downloadSnapshot()[0];
+  await workerMessage({ type: 'vault:range', url: new URL(view.url + '?download=' + job.id, location.origin).href, from: 0, to: 99, streamId: 'failed' }, [{ postMessage: vi.fn() }]);
+  expect(console.error).toHaveBeenCalledExactlyOnceWith('Video download failed', { phase: 'decryption', reason: 'decryption', errorName: 'OperationError', receivedBytes: 0, expectedBytes: 100 });
   cleanup();
 });

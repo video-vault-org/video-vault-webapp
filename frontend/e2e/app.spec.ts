@@ -80,6 +80,26 @@ test('decrypts only requested full chunks for native video playback and a stream
   expect(ranges.some((r) => r.startsWith('bytes=40-'))).toBe(true);
 });
 
+test('logs safe download diagnostics for a failed media request while showing the error in the overlay', async ({ page }) => {
+  await login(page);
+  await page.getByRole('button', { name: 'Mehr Details', exact: true }).first().click();
+  await expect.poll(() => page.locator('video').evaluate((element) => (element as HTMLVideoElement).duration)).toBeGreaterThan(0);
+  const logs: unknown[] = [];
+  page.on('console', async (message) => {
+    if (message.type() === 'error' && message.text().startsWith('Video download failed')) logs.push(await message.args()[1].jsonValue());
+  });
+  await page.route('**/api/video/file/**', (route) => route.request().method() === 'GET'
+    ? route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ message: 'private-body private-key private-password' }) })
+    : route.continue());
+  await page.getByRole('link', { name: 'Herunterladen', exact: true }).click();
+  const notice = page.getByRole('dialog').getByRole('region', { name: 'Video-Download', exact: true });
+  await expect(notice.getByRole('alert')).toContainText('Download fehlgeschlagen.');
+  await expect.poll(() => logs.length).toBe(1);
+  expect(logs[0]).toEqual({ phase: 'request', reason: 'http', errorName: 'Error', httpStatus: 503, receivedBytes: 0, expectedBytes: expect.any(Number) });
+  expect((logs[0] as { expectedBytes: number }).expectedBytes).toBeGreaterThan(0);
+  expect(JSON.stringify(logs)).not.toMatch(/private-|Ein Sommer|videoId|userKey|https?:/);
+});
+
 test('recovers native playback when an active service worker does not control the reloaded page', async ({
   page,
   browserName

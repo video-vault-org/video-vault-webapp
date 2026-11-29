@@ -1,4 +1,5 @@
 import { openMedia } from './ranges';
+import { downloadDiagnostic, type DownloadPhase, type DownloadReason } from './downloadErrors';
 import type { Keys, PlainVideo } from './types';
 
 interface DownloadState {
@@ -15,6 +16,7 @@ interface DownloadJob extends DownloadState {
   frame: HTMLIFrameElement;
   worker: ServiceWorker;
   startedAt: number;
+  diagnosticLogged?: boolean;
 }
 
 interface MediaEntry extends Awaited<ReturnType<typeof openMedia>> {
@@ -63,8 +65,18 @@ const releaseIfIdle = function (id: string) {
   }
 };
 
+const reportDownloadFailure = function (job: DownloadJob, error: unknown, phase: DownloadPhase, reason: DownloadReason) {
+  if (job.diagnosticLogged) return;
+  job.diagnosticLogged = true;
+  console.error('Video download failed', downloadDiagnostic(error, phase, reason, job.received, job.total));
+};
+
 const finishDownload = function (job: DownloadJob, status: DownloadState['status'], reason?: string) {
   if (!active(job)) return;
+  if (status === 'error') {
+    const category = reason === 'length' || reason === 'range' || reason === 'worker-unavailable' || reason === 'worker-changed' ? reason : reason === 'Client unavailable' ? 'worker-timeout' : 'stream';
+    reportDownloadFailure(job, undefined, category === 'length' || category === 'range' ? 'validation' : 'worker', category);
+  }
   job.status = status;
   job.reason = reason;
   if (status !== 'complete') {
@@ -188,12 +200,13 @@ const installMediaBridge = function () {
     }
     if (event.data?.type !== 'vault:range' || !event.ports[0]) return;
     const port = event.ports[0];
+    let job: DownloadJob | undefined;
     try {
       const path = new URL(event.data.url);
       const id = path.pathname.split('/')[2];
       const item = media.get(id);
       const downloadId = path.searchParams.get('download') ?? undefined;
-      const job = downloadId ? downloads.get(downloadId) : undefined;
+      job = downloadId ? downloads.get(downloadId) : undefined;
       if (!item || (!item.overlayOpen && !job) || (downloadId && (!job || !active(job)))) throw new Error('locked');
       if (event.data.info) {
         port.postMessage({ size: item.size, mime: item.mime, title: item.title });
@@ -203,6 +216,9 @@ const installMediaBridge = function () {
       const data = await item.read(event.data.from, event.data.to, event.data.streamId, event.data.end);
       port.postMessage({ data }, [data.buffer]);
     } catch (error) {
+      // Log once in the page console, before the worker reports the same failure back.
+      const diagnostic = downloadDiagnostic(error, 'response', 'stream', job?.received ?? 0, job?.total ?? 0);
+      if (job && (active(job) || diagnostic.httpStatus === 401)) reportDownloadFailure(job, error, 'response', 'stream');
       // Preserve only a diagnostic category; never send credentials, keys, plaintext or raw exception messages.
       const reason = error instanceof Error ? error.name : 'Error';
       port.postMessage({ error: true, reason });

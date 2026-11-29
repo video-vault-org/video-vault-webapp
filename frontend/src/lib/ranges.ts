@@ -2,6 +2,7 @@ import { CHUNK, WRAPPED, STRIDE, bytes, concat, layout, decryptChunk, unwrapFile
 import { request } from './api';
 import { range } from './byteRange';
 import { transferEnd } from './transferSizing';
+import { DownloadError } from './downloadErrors';
 import type { Keys, Video } from './types';
 
 const cipherRange = function (from: number, to: number, size: number) {
@@ -25,10 +26,20 @@ const openMedia = async function (video: Video, keys: Keys) {
   if (!transferId) throw new Error('transfer');
 
   const read = async function (from: number, to: number, signal?: AbortSignal) {
-    const response = await request(path, { signal, headers: { Range: `bytes=${from}-${to}`, 'X-Video-Transfer': transferId } });
-    if (response.status !== 206 || response.headers.get('Content-Range') !== `bytes ${from}-${to}/${size}`) throw new Error('range');
-    const data = bytes(await response.arrayBuffer());
-    if (data.length !== to - from + 1) throw new Error('range');
+    let response: Response;
+    try {
+      response = await request(path, { signal, headers: { Range: `bytes=${from}-${to}`, 'X-Video-Transfer': transferId } });
+    } catch (error) {
+      throw new DownloadError('request', 'network', error);
+    }
+    if (response.status !== 206 || response.headers.get('Content-Range') !== `bytes ${from}-${to}/${size}`) throw new DownloadError('response', 'range');
+    let data: Uint8Array;
+    try {
+      data = bytes(await response.arrayBuffer());
+    } catch (error) {
+      throw new DownloadError('response', 'network', error);
+    }
+    if (data.length !== to - from + 1) throw new DownloadError('response', 'length');
     return data;
   };
 
@@ -73,7 +84,11 @@ const openMedia = async function (video: Video, keys: Keys) {
       for (let i = r.first; i <= r.last; i++) {
         stream?.controller.signal.throwIfAborted();
         const offset = (i - r.first) * STRIDE;
-        parts.push(await decryptChunk(data.subarray(offset, Math.min(data.length, offset + STRIDE)), fileKey, 'video', `${video.videoId}.video`, i, info.count));
+        try {
+          parts.push(await decryptChunk(data.subarray(offset, Math.min(data.length, offset + STRIDE)), fileKey, 'video', `${video.videoId}.video`, i, info.count));
+        } catch (error) {
+          throw new DownloadError('decryption', 'decryption', error);
+        }
       }
       stream?.controller.signal.throwIfAborted();
       return concat(...parts).slice(from - r.first * CHUNK, to - r.first * CHUNK + 1);
