@@ -8,6 +8,7 @@ import { readInvitation, type Invitation } from './lib/password';
 import type { Bootstrap, Keys, PlainVideo, User, Video } from './lib/types';
 import { ErrorMessage, Field, LanguageProvider, useLanguage, useTask } from './lib/ui';
 import { Thumbnail } from './components/Thumbnail';
+import { DownloadCancellationToast } from './components/DownloadCancellationToast';
 import { VideoOverlay } from './components/VideoOverlay';
 import { VideoForm } from './components/VideoForm';
 import { Account, PasswordChange, UserManagement } from './components/Accounts';
@@ -644,6 +645,7 @@ const Application = function () {
           </>}
         </nav>
       </header>
+      <DownloadCancellationToast />
       {passwordWarning && (
         <p className="notice warning" role="status">
           {t(

@@ -195,6 +195,11 @@ test('analyzes local MP4, encrypts upload, changes metadata/files and deletes th
   await expect(downloadStatus.getByRole('status')).toHaveText(/^Download: \d+%$/);
   await page.getByRole('dialog').getByRole('button', { name: 'Schließen', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Video-Download', exact: true })).toHaveCount(0);
+  const cancellation = page.getByRole('status', { name: 'Download abgebrochen', exact: true });
+  await expect(cancellation).toBeVisible();
+  await expect(cancellation).toContainText('Download wegen Verlassen der Videoansicht abgebrochen.');
+  await cancellation.getByRole('button', { name: 'Hinweis schließen', exact: true }).click();
+  await expect(cancellation).toHaveCount(0);
   await expect(page.getByText('Alle Daten an den Browser übertragen.', { exact: false })).not.toBeVisible();
   await page.unrouteAll({ behavior: 'wait' });
 
