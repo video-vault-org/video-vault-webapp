@@ -251,6 +251,7 @@ describe('Fastify native Pino logging', () => {
       ).toBe(401);
       expect((await app.inject({ method: 'POST', url: '/login', headers: csrfHeaders, payload: { username: 'private-user', loginHash: 'invalid-secret', unexpected: 'validation-secret' } })).statusCode).toBe(400);
       jest.mocked(auth.login).mockResolvedValue('response-token-secret');
+      jest.spyOn(auth, 'renewSession').mockImplementation(async () => Date.now() + 3600_000);
       jest.spyOn(auth, 'findSession').mockResolvedValue({ user: { userId: 'u' } as never, expiresAt: Date.now() + 3600_000, csrfToken: 'csrf-response-secret' });
       expect((await app.inject({ method: 'POST', url: '/login', headers: csrfHeaders, payload: { username: 'private-user', loginHash: 'body-secret' } })).statusCode).toBe(200);
       expect(

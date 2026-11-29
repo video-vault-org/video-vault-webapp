@@ -72,7 +72,7 @@ const login = async function () {
 test('logs in, loads since=0, stores ciphertext only and grays out forbidden actions', async () => {
   const actor = await login();
   expect(screen.getByText('1 Video · verschlüsselt gespeichert')).toBeVisible();
-  expect(JSON.parse(localStorage.getItem(SESSION)!)).toEqual({ expiresAt });
+  expect(JSON.parse(localStorage.getItem(SESSION)!)).toEqual({ expiresAt, marker: expect.stringMatching(/^[a-f0-9]{64}$/) });
   expect(screen.getByRole('banner')).toContainElement(screen.getByRole('combobox', { name: 'Design' }));
   expect(screen.getByRole('banner').querySelector('img')).toHaveAttribute('src', '/logo.png');
   expect(screen.getByRole('contentinfo').querySelector('img')).toHaveAttribute('src', '/videovault-logo.png');
@@ -281,4 +281,17 @@ test('also trims the actual form value when browser autofill bypasses React chan
   expect(loginHash).toHaveBeenCalledWith('SomePassword1!', 'reader', config.instanceSalt);
   const login = vi.mocked(fetch).mock.calls.find(([path]) => String(path) === '/login');
   expect(JSON.parse(String(login?.[1]?.body)).username).toBe('reader');
+});
+
+test('another tab renewing the same session does not lock the archive or trigger renewal loops', async () => {
+  await login();
+  const previous = localStorage.getItem(SESSION)!;
+  const next = JSON.stringify({ ...JSON.parse(previous), expiresAt: expiresAt + 1000 });
+  calls.length = 0;
+  act(() => {
+    window.dispatchEvent(new StorageEvent('storage', { key: SESSION, oldValue: previous, newValue: next }));
+  });
+  expect(screen.getByRole('heading', { name: 'A walk' })).toBeVisible();
+  expect(calls).not.toContain('/session');
+  expect(screen.queryByRole('heading', { name: 'Archiv entsperren' })).not.toBeInTheDocument();
 });

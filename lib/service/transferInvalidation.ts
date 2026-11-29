@@ -6,7 +6,11 @@ interface TransferScope {
   videoId?: string;
 }
 
+type SessionRenewalListener = (sessionId: string, expiresAt: number) => void;
+
 type TransferListener = (scope: TransferScope, starting: boolean) => void;
+
+const renewalListeners = new WeakMap<DatabaseAdapter, Set<SessionRenewalListener>>();
 
 const listeners = new WeakMap<DatabaseAdapter, Set<TransferListener>>();
 
@@ -20,6 +24,20 @@ const watchTransfers = function (db: DatabaseAdapter, listener: TransferListener
   };
 };
 
+/** Propagates persisted sliding expiry to this process's existing transfer contexts. */
+const watchSessionRenewals = function (db: DatabaseAdapter, listener: SessionRenewalListener): () => void {
+  let callbacks = renewalListeners.get(db);
+  if (!callbacks) renewalListeners.set(db, (callbacks = new Set()));
+  callbacks.add(listener);
+  return function () {
+    callbacks.delete(listener);
+  };
+};
+
+const sessionRenewed = function (db: DatabaseAdapter, sessionId: string, expiresAt: number): void {
+  for (const listener of renewalListeners.get(db) ?? []) listener(sessionId, expiresAt);
+};
+
 /** Invalidates before mutation and after settlement, including failed/partial changes and in-flight initializations. */
 const withTransferChange = async function <T>(db: DatabaseAdapter, scope: TransferScope, action: () => Promise<T>): Promise<T> {
   for (const listener of listeners.get(db) ?? []) listener(scope, true);
@@ -30,4 +48,4 @@ const withTransferChange = async function <T>(db: DatabaseAdapter, scope: Transf
   }
 };
 
-export { TransferScope, TransferListener, watchTransfers, withTransferChange };
+export { TransferScope, TransferListener, SessionRenewalListener, watchTransfers, withTransferChange, watchSessionRenewals, sessionRenewed };

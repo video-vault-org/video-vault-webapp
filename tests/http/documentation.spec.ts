@@ -34,6 +34,7 @@ describe('Swagger UI and OpenAPI documentation', () => {
     await writeFile(join(directory, 'index.html'), 'Public site');
     const db = new InMemoryDatabaseAdapter();
     auth = new AuthService(db);
+    jest.spyOn(auth, 'renewSession').mockImplementation(async () => Date.now() + 3600_000);
     jest.spyOn(auth, 'findSession').mockResolvedValue({
       user: { userId: 'editor', username: 'editor', displayName: 'Editor', loginHash: 'private-hash-never-in-docs', passwordKeySalt: 'salt', userKey: 'key', admin: false, editor: true, moderator: false },
       expiresAt: Date.now() + 3600_000,

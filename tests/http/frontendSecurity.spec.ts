@@ -41,7 +41,12 @@ describe('verified frontend and strict CSP', () => {
   });
 
   test('HTTP serves only verified assets and sets restrictive page headers', async () => {
-    const services = { auth: { findSession: jest.fn(), authorize: jest.fn(), watchTransfers: jest.fn().mockReturnValue(jest.fn()) }, users: {}, videos: {}, comments: {} } as unknown as Parameters<typeof createApp>[0];
+    const services = {
+      auth: { findSession: jest.fn(), authorize: jest.fn(), watchTransfers: jest.fn().mockReturnValue(jest.fn()), watchSessionRenewals: jest.fn().mockReturnValue(jest.fn()), renewSession: jest.fn(async () => Date.now() + 3600_000) },
+      users: {},
+      videos: {},
+      comments: {}
+    } as unknown as Parameters<typeof createApp>[0];
     const app = createApp(services, { staticDirectory: directory, temporaryDirectory: directory, instanceSalt: 'ab'.repeat(32), logger: false });
     try {
       await app.ready();
@@ -72,7 +77,12 @@ describe('verified frontend and strict CSP', () => {
 
   test('excludes pages, assets, API responses and errors from search indexing, including HEAD responses', async () => {
     await writeFile(join(directory, 'static.txt'), 'Public file');
-    const services = { auth: { findSession: jest.fn(), authorize: jest.fn(), watchTransfers: jest.fn().mockReturnValue(jest.fn()) }, users: {}, videos: {}, comments: {} } as unknown as Parameters<typeof createApp>[0];
+    const services = {
+      auth: { findSession: jest.fn(), authorize: jest.fn(), watchTransfers: jest.fn().mockReturnValue(jest.fn()), watchSessionRenewals: jest.fn().mockReturnValue(jest.fn()), renewSession: jest.fn(async () => Date.now() + 3600_000) },
+      users: {},
+      videos: {},
+      comments: {}
+    } as unknown as Parameters<typeof createApp>[0];
     const app = createApp(services, { staticDirectory: directory, temporaryDirectory: directory, instanceSalt: 'ab'.repeat(32), logger: false });
     try {
       await app.ready();

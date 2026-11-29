@@ -21,7 +21,7 @@ import { DEFAULT_META_CONFIG } from '@/meta/config/MetaConfig';
  * VIDEO_VAULT_PORT sets the port; otherwise prompts on an interactive terminal (default 3210) or uses 3210 without a terminal.
  * An explicit port option skips the prompt and overrides VIDEO_VAULT_PORT. HOST defaults to 0.0.0.0; STATIC_DIRECTORY to ./public.
  * VIDEO_UPLOAD_LIMIT_BYTES and THUMBNAIL_UPLOAD_LIMIT_BYTES override the 2 GiB and 20 MiB defaults.
- * SESSION_TTL_SECONDS overrides the default fixed one-hour session lifetime.
+ * SESSION_TTL_SECONDS overrides the default one-hour inactivity TTL (media packets do not renew it).
  * VIDEO_VAULT_INSECURE_LOCAL_COOKIES=true permits non-Secure cookies only with a loopback bind and request.
  * Temporary files with ctime older than 24 hours are cleaned on startup and hourly.
  * Prepares configured ./img branding and its service worker version in the static directory before listening.

@@ -2,7 +2,7 @@ import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { DatabaseAdapter } from '@/db/adapters/DatabaseAdapter';
 import { User } from '@/domain/User';
 import { hashPassword, verifyPassword } from '@/util/password';
-import { watchTransfers, withTransferChange, TransferListener } from './transferInvalidation';
+import { watchTransfers, withTransferChange, TransferListener, SessionRenewalListener, watchSessionRenewals, sessionRenewed } from './transferInvalidation';
 
 interface AuthenticatedSession {
   user: User;
@@ -18,7 +18,7 @@ class AuthService {
   private initialization: Promise<void> | null = null;
   private dummyPasswordHash = '';
 
-  /** Sessions have a fixed, server-enforced lifetime, defaulting to one hour. */
+  /** The server-enforced inactivity TTL defaults to one hour; login sets the initial deadline. */
   public constructor(db: DatabaseAdapter, { sessionLifetimeSeconds = 3600 }: { sessionLifetimeSeconds?: number } = {}) {
     if (!Number.isSafeInteger(sessionLifetimeSeconds) || sessionLifetimeSeconds <= 0 || sessionLifetimeSeconds > 31_536_000) throw new RangeError('Invalid sessionLifetimeSeconds');
     this.db = db;
@@ -91,6 +91,21 @@ class AuthService {
       return null;
     }
     return { user, expiresAt: session.expiresAt, csrfToken: this.csrfToken(sessionId) };
+  }
+
+  /** Extends a previously authenticated, still-active session. Packet requests must not call this method. */
+  public async renewSession({ sessionId }: { sessionId: string }): Promise<number | null> {
+    this.requireInitialized();
+    if (!/^[A-Za-z0-9_-]{43}$/.test(sessionId)) return null;
+    const now = Date.now();
+    const expiresAt = await this.db.renewSessionById({ sessionId: this.digest(sessionId), now, expiresAt: now + this.sessionLifetimeSeconds * 1000 });
+    if (expiresAt !== null) sessionRenewed(this.db, sessionId, expiresAt);
+    return expiresAt;
+  }
+
+  /** Observes persisted session renewals so active transfers follow the same deadline without database reads. */
+  public watchSessionRenewals(listener: SessionRenewalListener): () => void {
+    return watchSessionRenewals(this.db, listener);
   }
 
   /** Revokes only this browser credential. Idempotent, including unknown credentials. */

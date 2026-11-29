@@ -11,7 +11,7 @@ interface TransferContext {
   size?: number;
 }
 
-/** Process-local, session-bound authorizations. Expiry never slides and mutations invalidate pending starts too. */
+/** Process-local, session-bound authorizations. Packets never renew expiry; regular requests propagate renewed session deadlines. Mutations invalidate pending starts too. */
 class TransferStore {
   public revision = 0;
   private changing = 0;
@@ -42,6 +42,13 @@ class TransferStore {
       throw new HttpError(401, 'Session expired');
     }
     return context;
+  }
+
+  public renewSession(sessionId: string, expiresAt: number): void {
+    const hash = this.digest(sessionId);
+    for (const context of this.entries.values()) {
+      if (context.credentialHash === hash) context.session.expiresAt = Math.max(context.session.expiresAt, expiresAt);
+    }
   }
 
   public delete(id: string): void {

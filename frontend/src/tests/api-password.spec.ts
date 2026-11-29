@@ -137,3 +137,32 @@ test('discarding malformed cached bootstrap falls back to the validated server c
   expect(await bootstrap()).toEqual(config);
   expect(fetch).toHaveBeenCalledOnce();
 });
+
+test('persists refreshed expiry headers without shortening metadata or recreating a cleared session', async () => {
+  const expiresAt = Date.now() + 1000;
+  localStorage.setItem(SESSION, JSON.stringify({ expiresAt, marker: 'same-session' }));
+  const fetch = mockFetch().mockImplementation(async () => new Response('{}', { headers: { 'X-Session-Expires-At': String(expiresAt + 60_000) } }));
+  await json('/api/user/me');
+  expect(JSON.parse(localStorage.getItem(SESSION)!)).toEqual({ expiresAt: expiresAt + 60_000, marker: 'same-session' });
+  fetch.mockImplementation(async () => new Response('{}', { headers: { 'X-Session-Expires-At': String(expiresAt + 30_000) } }));
+  await json('/api/user/me');
+  expect(JSON.parse(localStorage.getItem(SESSION)!).expiresAt).toBe(expiresAt + 60_000);
+  clearSession();
+  await json('/api/user/me');
+  expect(localStorage.getItem(SESSION)).toBeNull();
+});
+
+test('session metadata has a stable public fingerprint across renewals and a different one after a new login', async () => {
+  clearSession();
+  const fetch = mockFetch().mockResolvedValue(new Response(JSON.stringify({ authenticated: true, csrfToken: 'first-session-csrf', expiresAt: Date.now() + 1000 })));
+  await sessionInfo();
+  const first = JSON.parse(localStorage.getItem(SESSION)!);
+  expect(first.marker).toMatch(/^[a-f0-9]{64}$/);
+  expect(first.marker).not.toContain('first-session-csrf');
+  fetch.mockResolvedValue(new Response(JSON.stringify({ authenticated: true, csrfToken: 'first-session-csrf', expiresAt: Date.now() + 60_000 })));
+  await sessionInfo();
+  expect(JSON.parse(localStorage.getItem(SESSION)!).marker).toBe(first.marker);
+  fetch.mockResolvedValue(new Response(JSON.stringify({ authenticated: true, csrfToken: 'new-session-csrf', expiresAt: Date.now() + 60_000 })));
+  await sessionInfo();
+  expect(JSON.parse(localStorage.getItem(SESSION)!).marker).not.toBe(first.marker);
+});

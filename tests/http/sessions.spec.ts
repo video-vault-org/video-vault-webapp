@@ -192,7 +192,7 @@ describe('persistent cookie sessions and CSRF', () => {
       expect(String(response.headers['set-cookie'])).toContain('Max-Age=0');
       expect((await app.inject({ url: '/api/user/me', headers: actor })).statusCode).toBe(401);
     } else {
-      expect(response.headers['set-cookie']).toBeUndefined();
+      expect(cookies(response)).toBe(actor.cookie);
       expect((await app.inject({ url: '/api/user/me', headers: actor })).statusCode).toBe(200);
     }
     const newUsername = url.includes('/username/') ? 'renamed' : userId === 'u' ? 'alice' : 'target';

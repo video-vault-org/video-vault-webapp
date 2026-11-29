@@ -71,6 +71,11 @@ class MongoDatabaseAdapter implements DatabaseAdapter {
     return (await this.database()).collection<Session>('sessions').findOne<Session>({ sessionId }, withoutId);
   }
 
+  public async renewSessionById({ sessionId, now, expiresAt }: { sessionId: string; now: number; expiresAt: number }): Promise<number | null> {
+    const session = await (await this.database()).collection<Session>('sessions').findOneAndUpdate({ sessionId, expiresAt: { $gt: now } }, { $max: { expiresAt } }, { returnDocument: 'after', projection: { _id: 0, expiresAt: 1 } });
+    return session?.expiresAt ?? null;
+  }
+
   public async deleteSessionById({ sessionId }: { sessionId: string }): Promise<void> {
     await (await this.database()).collection<Session>('sessions').deleteOne({ sessionId });
   }

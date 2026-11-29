@@ -7,6 +7,7 @@ beforeEach(async () => {
   xhr = {
     open: vi.fn(),
     setRequestHeader: vi.fn(),
+    getResponseHeader: vi.fn().mockReturnValue(null),
     send: vi.fn(),
     upload: {},
     status: 204

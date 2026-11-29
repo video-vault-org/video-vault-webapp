@@ -38,6 +38,7 @@ describe('compiled Fastify request and response schemas', () => {
     users = new UserService(db);
     videos = new VideoService(new StorageWrapper(new InMemoryStorageAdapter()), db);
     comments = new CommentService(db);
+    jest.spyOn(auth, 'renewSession').mockImplementation(async () => Date.now() + 3600_000);
     jest.spyOn(auth, 'findSession').mockResolvedValue({ user: account, expiresAt: Date.now() + 3600_000, csrfToken: 'c'.repeat(43) });
     app = createApp({ auth, users, videos, comments }, { instanceSalt: 'ab'.repeat(32), logger: false });
   });

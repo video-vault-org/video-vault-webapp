@@ -564,6 +564,13 @@ const Application = function () {
 
     const storage = (event: StorageEvent) => {
       if (event.key === SESSION) {
+        try {
+          const previous = JSON.parse(event.oldValue ?? 'null');
+          const next = JSON.parse(event.newValue ?? 'null');
+          if (next?.marker && previous?.marker === next.marker) return;
+        } catch {
+          // Malformed session metadata must still lock this tab.
+        }
         setSession(undefined);
         setCached(undefined);
         clearMedia();

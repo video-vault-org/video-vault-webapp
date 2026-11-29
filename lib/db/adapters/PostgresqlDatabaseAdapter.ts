@@ -135,6 +135,11 @@ class PostgresqlDatabaseAdapter implements DatabaseAdapter {
     return session ? { ...session, expiresAt: Number(session.expiresAt) } : null;
   }
 
+  public async renewSessionById({ sessionId, now, expiresAt }: { sessionId: string; now: number; expiresAt: number }): Promise<number | null> {
+    const row = (await this.query<{ expiresAt: number }>('UPDATE sessions SET "expiresAt" = GREATEST("expiresAt", $3) WHERE "sessionId" = $1 AND "expiresAt" > $2 RETURNING "expiresAt"', [sessionId, now, expiresAt]))[0];
+    return row ? Number(row.expiresAt) : null;
+  }
+
   public async deleteSessionById({ sessionId }: { sessionId: string }): Promise<void> {
     await this.query('DELETE FROM sessions WHERE "sessionId" = $1', [sessionId]);
   }

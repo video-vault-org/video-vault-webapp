@@ -69,6 +69,60 @@ describe('session-bound media transfers', () => {
     for (const query of queries) expect(query).not.toHaveBeenCalled();
   });
 
+  test('regular requests and /session renew cookies, persistence and existing transfer deadlines, but ranges do not', async () => {
+    const initial = Date.now();
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(initial);
+    const renewal = jest.spyOn(db, 'renewSessionById');
+    const transfer = await download();
+    expect(renewal).toHaveBeenLastCalledWith(expect.objectContaining({ now: initial, expiresAt: initial + 3600_000 }));
+    renewal.mockClear();
+    clock.mockReturnValue(initial + 10_000);
+    const packet = await app.inject({ url: '/api/video/file/v', headers: transfer });
+    expect(packet.statusCode).toBe(206);
+    expect(packet.headers['set-cookie']).toBeUndefined();
+    expect(packet.headers['x-session-expires-at']).toBeUndefined();
+    expect(renewal).not.toHaveBeenCalled();
+    const regular = await app.inject({ url: '/api/user/me', headers });
+    expect(regular.statusCode).toBe(200);
+    expect(regular.headers['x-session-expires-at']).toBe(String(initial + 3610_000));
+    expect(String(regular.headers['set-cookie'])).toContain(`__Host-videovault-session=${sessionId}`);
+    expect(String(regular.headers['set-cookie'])).toContain('Max-Age=3600');
+    clock.mockReturnValue(initial + 3600_001);
+    expect((await app.inject({ url: '/api/video/file/v', headers: transfer })).statusCode).toBe(206);
+    const session = await app.inject({ url: '/session', headers });
+    expect(session.json()).toMatchObject({ authenticated: true, expiresAt: initial + 7200_001 });
+    clock.mockReturnValue(initial + 7200_001);
+    expect((await app.inject({ url: '/api/video/file/v', headers: transfer })).statusCode).toBe(401);
+  });
+
+  test('upload start, completion and file submit renew TTL, but upload packets perform no renewal writes', async () => {
+    const initial = Date.now();
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(initial);
+    const renewal = jest.spyOn(db, 'renewSessionById');
+    const start = await app.inject({ method: 'POST', url: '/api/video/upload/v/start', headers, payload: { files: [{ kind: 'video', size: 1 }] } });
+    expect(start.statusCode).toBe(201);
+    const uploadId = start.json().uploadId;
+    expect(renewal).toHaveBeenCalledTimes(1);
+    clock.mockReturnValue(initial + 10_000);
+    const packet = await app.inject({ method: 'PUT', url: `/api/video/upload/v/${uploadId}/video?offset=0`, headers: { ...headers, 'x-video-transfer': uploadId, 'content-type': 'application/octet-stream' }, payload: Buffer.from([1]) });
+    expect(packet.statusCode).toBe(200);
+    expect(renewal).toHaveBeenCalledTimes(1);
+    clock.mockReturnValue(initial + 20_000);
+    expect((await app.inject({ method: 'POST', url: `/api/video/upload/v/${uploadId}/complete`, headers: { ...headers, 'x-video-transfer': uploadId } })).statusCode).toBe(204);
+    expect(renewal).toHaveBeenLastCalledWith(expect.objectContaining({ expiresAt: initial + 3620_000 }));
+    clock.mockReturnValue(initial + 30_000);
+    expect((await app.inject({ method: 'PATCH', url: '/api/video/change/files/v', headers, payload: { videoMimeType: 'video/mp4', lastModified: new Date(initial + 30_000).toISOString(), hmac: 'new' } })).statusCode).toBe(204);
+    expect(renewal).toHaveBeenLastCalledWith(expect.objectContaining({ expiresAt: initial + 3630_000 }));
+  });
+
+  test('public assets/bootstrap and rejected CSRF requests do not refresh sessions', async () => {
+    const renewal = jest.spyOn(db, 'renewSessionById');
+    expect((await app.inject({ url: '/bootstrap', headers })).statusCode).toBe(200);
+    expect((await app.inject({ url: '/', headers })).statusCode).toBe(200);
+    expect((await app.inject({ method: 'POST', url: '/api/logout', headers: { ...headers, 'x-csrf-token': 'wrong' } })).statusCode).toBe(403);
+    expect(renewal).not.toHaveBeenCalled();
+  });
+
   test('transfer IDs require the exact session, resource, operation and permitted endpoint', async () => {
     const transfer = await download();
     expect((await app.inject({ url: '/api/video/file/v', headers: { ...transfer, cookie: '' } })).statusCode).toBe(401);
@@ -80,8 +134,8 @@ describe('session-bound media transfers', () => {
   });
 
   test('session expiry rejects further packets without querying DynamoDB or extending the session', async () => {
-    const session = await auth.findSession({ sessionId });
     const transfer = await download();
+    const session = await auth.findSession({ sessionId });
     const queries = reads();
     jest.spyOn(Date, 'now').mockReturnValue(session!.expiresAt);
     expect((await app.inject({ url: '/api/video/file/v', headers: transfer })).statusCode).toBe(401);
@@ -196,9 +250,9 @@ describe('session-bound media transfers', () => {
   });
 
   test('expired sessions cannot append upload packets through their cached authorization', async () => {
-    const session = await auth.findSession({ sessionId });
     const start = await app.inject({ method: 'POST', url: '/api/video/upload/v/start', headers, payload: { files: [{ kind: 'video', size: 1 }] } });
     const uploadId = start.json().uploadId;
+    const session = await auth.findSession({ sessionId });
     jest.spyOn(Date, 'now').mockReturnValue(session!.expiresAt);
     const result = await app.inject({ method: 'PUT', url: `/api/video/upload/v/${uploadId}/video?offset=0`, headers: { ...headers, 'x-video-transfer': uploadId, 'content-type': 'application/octet-stream' }, payload: Buffer.from([1]) });
     expect(result.statusCode).toBe(401);
@@ -242,6 +296,30 @@ describe('transfer store lifecycle', () => {
     } finally {
       store.close();
       expect(jest.getTimerCount()).toBe(0);
+      jest.useRealTimers();
+    }
+  });
+});
+
+describe('transfer deadline renewal', () => {
+  test('extends only the matching session, never shortens deadlines or recreates revoked contexts', () => {
+    jest.useFakeTimers();
+    const store = new TransferStore();
+    const expiresAt = Date.now() + 1000;
+    const input = { session: { user: { userId: 'u' } as never, expiresAt, csrfToken: 'csrf' }, sessionId: 'first', videoId: 'v', kind: 'download' as const, revision: 0 };
+    try {
+      const first = store.create(input);
+      const second = store.create({ ...input, sessionId: 'second' });
+      store.renewSession('first', expiresAt + 2000);
+      store.renewSession('first', expiresAt + 1000);
+      expect(store.get(first, 'first', 'v', 'download').session.expiresAt).toBe(expiresAt + 2000);
+      expect(store.get(second, 'second', 'v', 'download').session.expiresAt).toBe(expiresAt);
+      store.invalidate({ sessionId: 'first' }, true);
+      store.invalidate({ sessionId: 'first' }, false);
+      store.renewSession('first', expiresAt + 3000);
+      expect(() => store.get(first, 'first', 'v', 'download')).toThrow('invalidated');
+    } finally {
+      store.close();
       jest.useRealTimers();
     }
   });

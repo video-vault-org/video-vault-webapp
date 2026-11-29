@@ -4,6 +4,7 @@ interface Session {
   userId: string;
   /** Hash binding the user's current credentials and explicit revocation version. */
   version: string;
+  /** Current inactivity deadline in Unix milliseconds; media packets do not renew it. */
   expiresAt: number;
 }
 

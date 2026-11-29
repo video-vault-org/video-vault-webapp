@@ -1,7 +1,7 @@
 import { sessionContract } from './sessionContract';
 import { DatabaseConflictError } from '@/db/errors/DatabaseConflictError';
 import { CreateTableCommand, CreateTableCommandInput, DescribeTableCommand, DynamoDBClient } from '@aws-sdk/client-dynamodb';
-import { BatchGetCommand, BatchWriteCommand, DynamoDBDocumentClient, QueryCommand, ScanCommand, ScanCommandOutput } from '@aws-sdk/lib-dynamodb';
+import { BatchGetCommand, BatchWriteCommand, DynamoDBDocumentClient, GetCommand, QueryCommand, ScanCommand, ScanCommandOutput } from '@aws-sdk/lib-dynamodb';
 import { GenericContainer, StartedTestContainer, Wait } from 'testcontainers';
 import createTableInputs from '../../../dynamodb/create-tables.json';
 import { DynamoDBDatabaseAdapter } from '@/db/adapters/DynamoDBDatabaseAdapter';
@@ -649,6 +649,16 @@ describe('DynamoDBDatabaseAdapter', () => {
       expect(await db.findOneAttemptsCountByUsername({ username: 'missing' })).toBeNull();
     });
   });
+  test('session renewal also extends the DynamoDB TTL attribute', async () => {
+    const now = Date.now();
+    const sessionId = 'renewal-ttl';
+    const expiresAt = now + 7200_000;
+    await db.createSession({ sessionId, userId: 'u1', version: '', expiresAt: now + 1000 });
+    expect(await db.renewSessionById({ sessionId, now, expiresAt })).toBe(expiresAt);
+    const { Item } = await admin!.send(new GetCommand({ TableName: 'video-vault-sessions', Key: { sessionId }, ConsistentRead: true }));
+    expect(Item).toMatchObject({ expiresAt, ttl: Math.ceil(expiresAt / 1000) });
+  });
+
   sessionContract(() => db);
 });
 

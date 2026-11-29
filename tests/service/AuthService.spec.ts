@@ -49,6 +49,7 @@ describe('AuthService', () => {
   test('requires initialization and validates lifetime', async () => {
     await expect(service.login({ username, loginHash })).rejects.toThrow('not initialized');
     await expect(service.authenticate({ sessionId: 'invalid' })).rejects.toThrow('not initialized');
+    await expect(service.renewSession({ sessionId: 'invalid' })).rejects.toThrow('not initialized');
     await expect(service.verifyCurrentPassword({ userId, loginHash })).rejects.toThrow('not initialized');
     for (const sessionLifetimeSeconds of [0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER]) expect(() => new AuthService(db, { sessionLifetimeSeconds })).toThrow(RangeError);
   });
@@ -57,6 +58,26 @@ describe('AuthService', () => {
     beforeEach(async () => {
       await Promise.all([service.initialize(), service.initialize()]);
       jest.useFakeTimers({ now: start, doNotFake: ['nextTick', 'setImmediate'] });
+    });
+
+    test('renews only active credentials, emits the persisted deadline and supports unsubscribing listeners', async () => {
+      const sessionId = (await service.login({ username, loginHash }))!;
+      const listener = jest.fn();
+      const unsubscribe = service.watchSessionRenewals(listener);
+      jest.setSystemTime(start.getTime() + 1000);
+      expect(await service.renewSession({ sessionId })).toBe(start.getTime() + 3601_000);
+      expect(listener).toHaveBeenCalledWith(sessionId, start.getTime() + 3601_000);
+      expect((await service.findSession({ sessionId }))?.expiresAt).toBe(start.getTime() + 3601_000);
+      unsubscribe();
+      listener.mockClear();
+      jest.setSystemTime(start.getTime() + 2000);
+      expect(await service.renewSession({ sessionId })).toBe(start.getTime() + 3602_000);
+      expect(listener).not.toHaveBeenCalled();
+      jest.setSystemTime(start.getTime() + 3602_000);
+      expect(await service.renewSession({ sessionId })).toBeNull();
+      expect(await service.renewSession({ sessionId: 'malformed' })).toBeNull();
+      await service.logout({ sessionId });
+      expect(await service.renewSession({ sessionId })).toBeNull();
     });
 
     describe('verifyCurrentPassword', () => {

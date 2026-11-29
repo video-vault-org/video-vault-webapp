@@ -456,7 +456,7 @@ test('HttpOnly sessions support independent logout and logout everywhere across 
     const cookie = (await page.context().cookies()).find((value) => value.name === 'videovault-local-session');
     expect(cookie).toMatchObject({ httpOnly: true, sameSite: 'Strict', secure: false, path: '/' });
     expect(await page.evaluate(() => localStorage.getItem('videovault.token'))).toBeNull();
-    expect(Object.keys(JSON.parse((await page.evaluate(() => localStorage.getItem('videovault.session')))!))).toEqual(['expiresAt']);
+    expect(Object.keys(JSON.parse((await page.evaluate(() => localStorage.getItem('videovault.session')))!))).toEqual(['expiresAt', 'marker']);
     await page.getByRole('button', { name: 'Abmelden', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Anmelden', exact: true })).toBeVisible();
     await second.getByRole('button', { name: /Aktualisieren/ }).click();
@@ -489,4 +489,24 @@ test('deleting your own account requires the current password and ends the sessi
   await account.getByRole('button', { name: 'Konto löschen', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Anmelden', exact: true })).toBeVisible();
   expect((await page.request.get('/api/user/me')).status()).toBe(401);
+});
+
+
+test('session renewal in another tab preserves unlocked playback while logout still locks both tabs', async ({ page }) => {
+  await login(page, 'reader');
+  const second = await page.context().newPage();
+  try {
+    await second.goto('/');
+    await second.getByLabel('Passwort', { exact: true }).fill('VaultTesting123!');
+    await second.getByRole('button', { name: 'Entsperren', exact: true }).click();
+    await expect(second.getByRole('heading', { name: 'Ein Sommer am See', exact: true })).toBeVisible();
+    await second.getByRole('button', { name: /Aktualisieren/ }).click();
+    await expect(page.getByRole('heading', { name: 'Ein Sommer am See', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Entsperren', exact: true })).toHaveCount(0);
+    await second.getByRole('button', { name: 'Abmelden', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Anmelden', exact: true })).toBeVisible();
+    await expect(second.getByRole('button', { name: 'Anmelden', exact: true })).toBeVisible();
+  } finally {
+    await second.close();
+  }
 });

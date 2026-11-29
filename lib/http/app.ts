@@ -101,9 +101,11 @@ const createApp = function (
   const uploads = new UploadStore({ directory: temporaryDirectory, maxVideoBytes, maxThumbnailBytes });
   const transfers = new TransferStore();
   const unsubscribeTransfers = auth.watchTransfers((scope, starting) => transfers.invalidate(scope, starting));
+  const unsubscribeRenewals = auth.watchSessionRenewals((sessionId, expiresAt) => transfers.renewSession(sessionId, expiresAt));
 
   app.addHook('onClose', async () => {
     unsubscribeTransfers?.();
+    unsubscribeRenewals?.();
     transfers.close();
   });
 
@@ -145,7 +147,24 @@ const createApp = function (
     transfers.get(String(request.headers['x-video-transfer']), request.sessionId, params.videoId, request.transfer.kind);
   };
 
-  app.addHook('preHandler', async (request) => validateTransfer(request));
+  const renewSession = async function (request: FastifyRequest, reply: FastifyReply): Promise<void> {
+    const expiresAt = await auth.renewSession({ sessionId: request.sessionId });
+    if (expiresAt === null) {
+      cookies.clear(reply);
+      throw new HttpError(401, 'Session expired');
+    }
+    request.authSession!.expiresAt = expiresAt;
+    cookies.issue(reply, request.sessionId, expiresAt);
+    reply.header('X-Session-Expires-At', String(expiresAt));
+  };
+
+  app.addHook('preHandler', async (request, reply) => {
+    validateTransfer(request);
+    if (!request.authSession) return;
+    const path = request.routeOptions.url;
+    const packet = (request.method === 'GET' && path === '/api/video/file/:videoId') || (request.method === 'PUT' && path === '/api/video/upload/:videoId/:uploadId/:kind');
+    if (!packet) await renewSession(request, reply);
+  });
 
   app.addHook('onSend', async (request, reply, payload) => {
     if (request.method === 'GET' && reply.statusCode < 400) validateTransfer(request);
@@ -179,10 +198,15 @@ const createApp = function (
       }
     );
 
-    /** GET /session — Public. Returns a no-store CSRF challenge or current session metadata; never returns the cookie credential. */
+    /** GET /session — Public. Renews a valid session and returns no-store metadata, or returns a pre-login CSRF challenge; never returns the cookie credential. */
     routes.get('/session', { schema: { response: { 200: object({ authenticated: Type.Boolean(), csrfToken: text, expiresAt: Type.Union([Type.Number(), Type.Null()]) }), ...errorResponses } } }, async (request, reply) => {
       const sessionId = cookies.credential(request);
       const session = sessionId ? await auth.findSession({ sessionId }) : null;
+      if (session) {
+        request.sessionId = sessionId;
+        request.authSession = session;
+        await renewSession(request, reply);
+      }
       return session ? { authenticated: true, csrfToken: session.csrfToken, expiresAt: session.expiresAt } : { authenticated: false, csrfToken: cookies.challenge(reply), expiresAt: null };
     });
 

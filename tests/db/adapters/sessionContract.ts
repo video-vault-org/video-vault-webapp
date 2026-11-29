@@ -18,6 +18,29 @@ const sessionContract = function (database: () => DatabaseAdapter): void {
     expect(await db.findSessionById({ sessionId: second.sessionId })).toEqual(second);
   });
 
+  test('atomically renews active sessions without shortening concurrent deadlines', async () => {
+    const db = database();
+    const now = Date.now();
+    const session = { sessionId: 'renewal-session', userId: 'session-user', version: 'original', expiresAt: now + 10_000 };
+    await db.createSession(session);
+    expect(await db.renewSessionById({ sessionId: session.sessionId, now, expiresAt: now + 20_000 })).toBe(now + 20_000);
+    await Promise.all([30_000, 40_000, 25_000].map((ttl) => db.renewSessionById({ sessionId: session.sessionId, now, expiresAt: now + ttl })));
+    expect(await db.findSessionById({ sessionId: session.sessionId })).toEqual({ ...session, expiresAt: now + 40_000 });
+  });
+
+  test('session renewal never recreates missing, deleted or expired sessions', async () => {
+    const db = database();
+    const now = Date.now();
+    const input = { sessionId: 'expired-renewal', now, expiresAt: now + 60_000 };
+    expect(await db.renewSessionById(input)).toBeNull();
+    await db.createSession({ sessionId: input.sessionId, userId: 'session-user', version: '', expiresAt: now });
+    expect(await db.renewSessionById(input)).toBeNull();
+    expect((await db.findSessionById(input))?.expiresAt).toBe(now);
+    await db.deleteSessionById(input);
+    expect(await db.renewSessionById(input)).toBeNull();
+    expect(await db.findSessionById(input)).toBeNull();
+  });
+
   test('credential changes invalidate existing sessions through the real adapter', async () => {
     const db = database();
     const users = new UserService(db);

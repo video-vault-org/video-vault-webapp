@@ -47,6 +47,13 @@ class InMemoryDatabaseAdapter implements DatabaseAdapter {
     return session ? { ...session } : null;
   }
 
+  public async renewSessionById({ sessionId, now, expiresAt }: { sessionId: string; now: number; expiresAt: number }): Promise<number | null> {
+    const session = this.sessions.get(sessionId);
+    if (!session || session.expiresAt <= now) return null;
+    session.expiresAt = Math.max(session.expiresAt, expiresAt);
+    return session.expiresAt;
+  }
+
   public async deleteSessionById({ sessionId }: { sessionId: string }): Promise<void> {
     this.sessions.delete(sessionId);
   }

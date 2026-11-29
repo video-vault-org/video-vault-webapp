@@ -26,6 +26,8 @@ describe('bounded encrypted packet uploads', () => {
     await db.postVideo(video);
     const auth = {
       watchTransfers: jest.fn().mockReturnValue(jest.fn()),
+      watchSessionRenewals: jest.fn().mockReturnValue(jest.fn()),
+      renewSession: jest.fn(async () => Date.now() + 3600_000),
       findSession: jest.fn(async ({ sessionId }: { sessionId: string }) =>
         ['editor', 'reader'].includes(sessionId) ? { user: { userId: sessionId, editor: sessionId === 'editor' }, expiresAt: Date.now() + 3600_000, csrfToken: 'c'.repeat(43) } : null
       ),

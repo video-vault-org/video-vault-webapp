@@ -154,6 +154,10 @@ class SQLiteDatabaseAdapter implements DatabaseAdapter {
     return session ? { ...session, expiresAt: Number(session.expiresAt) } : null;
   }
 
+  public async renewSessionById({ sessionId, now, expiresAt }: { sessionId: string; now: number; expiresAt: number }): Promise<number | null> {
+    return this.findOne((row: { expiresAt: number }) => Number(row.expiresAt), 'UPDATE sessions SET "expiresAt" = MAX("expiresAt", $3) WHERE "sessionId" = $1 AND "expiresAt" > $2 RETURNING "expiresAt"', [sessionId, now, expiresAt]);
+  }
+
   public async deleteSessionById({ sessionId }: { sessionId: string }): Promise<void> {
     this.write('DELETE FROM sessions WHERE "sessionId" = $1', [sessionId]);
   }

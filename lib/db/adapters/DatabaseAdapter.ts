@@ -32,6 +32,9 @@ interface DatabaseAdapter {
   /** Finds a session by credential digest. Expiry must also be checked by AuthService. */
   findSessionById({ sessionId }: { sessionId: string }): Promise<Session | null>;
 
+  /** Atomically extends an existing unexpired session, never shortens it or recreates missing/expired sessions. Returns the stored expiry or null. */
+  renewSessionById({ sessionId, now, expiresAt }: { sessionId: string; now: number; expiresAt: number }): Promise<number | null>;
+
   /** Revokes one session immediately. Missing sessions are ignored. */
   deleteSessionById({ sessionId }: { sessionId: string }): Promise<void>;
 

@@ -229,6 +229,28 @@ class DynamoDBDatabaseAdapter implements DatabaseAdapter {
     return Item ? { sessionId: Item.sessionId, userId: Item.userId, version: Item.version, expiresAt: Item.expiresAt } : null;
   }
 
+  public async renewSessionById({ sessionId, now, expiresAt }: { sessionId: string; now: number; expiresAt: number }): Promise<number | null> {
+    try {
+      const { Attributes } = await this.documentClient().send(
+        new UpdateCommand({
+          TableName: this.table('sessions'),
+          Key: { sessionId },
+          UpdateExpression: 'SET expiresAt = :expiry, #ttl = :ttl',
+          ConditionExpression: 'attribute_exists(sessionId) AND expiresAt > :now AND expiresAt <= :expiry',
+          ExpressionAttributeNames: { '#ttl': 'ttl' },
+          ExpressionAttributeValues: { ':now': now, ':expiry': expiresAt, ':ttl': Math.ceil(expiresAt / 1000) },
+          ReturnValues: 'ALL_NEW'
+        })
+      );
+      return Attributes!.expiresAt as number;
+    } catch (error) {
+      if (!isError(error, 'ConditionalCheckFailedException')) throw error;
+      // A concurrent request may already have stored a later deadline. Never shorten it or recreate a deleted session.
+      const session = await this.findSessionById({ sessionId });
+      return session && session.expiresAt > now ? session.expiresAt : null;
+    }
+  }
+
   public async deleteSessionById({ sessionId }: { sessionId: string }): Promise<void> {
     await this.documentClient().send(new DeleteCommand({ TableName: this.table('sessions'), Key: { sessionId } }));
   }

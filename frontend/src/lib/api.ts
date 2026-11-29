@@ -9,6 +9,7 @@ interface SessionInfo {
 const SESSION = 'videovault.session';
 const BOOTSTRAP = 'videovault.bootstrap';
 let csrfToken = '';
+let sessionGeneration = 0;
 let pendingSession: Promise<SessionInfo> | undefined;
 
 class ApiError extends Error {
@@ -17,14 +18,40 @@ class ApiError extends Error {
   }
 }
 
-/** Stores only public expiry metadata. The authentication cookie remains inaccessible to JavaScript. */
-const rememberSession = function (info: SessionInfo): void {
+/** Stores public expiry metadata and a non-authenticating session marker. The authentication cookie remains inaccessible to JavaScript. */
+const rememberSession = async function (info: SessionInfo): Promise<void> {
+  const generation = sessionGeneration;
   csrfToken = info.csrfToken;
-  if (info.authenticated && info.expiresAt) localStorage.setItem(SESSION, JSON.stringify({ expiresAt: info.expiresAt }));
-  else localStorage.removeItem(SESSION);
+  if (info.authenticated && info.expiresAt) {
+    // Public fingerprint distinguishes renewal from signing in into a different session in another tab.
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(info.csrfToken));
+    if (generation !== sessionGeneration) return;
+    const marker = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+    let expiresAt = info.expiresAt;
+    try {
+      const current = JSON.parse(localStorage.getItem(SESSION) ?? 'null');
+      if (current?.marker === marker && typeof current.expiresAt === 'number' && Number.isFinite(current.expiresAt)) expiresAt = Math.max(expiresAt, current.expiresAt);
+    } catch {
+      // Replace malformed public metadata.
+    }
+    localStorage.setItem(SESSION, JSON.stringify({ expiresAt, marker }));
+  } else localStorage.removeItem(SESSION);
+};
+
+/** Persist renewed public expiry metadata without recreating a locally cleared session or shortening it. */
+const rememberExpiry = function (expiry: string | null): void {
+  const expiresAt = Number(expiry);
+  if ( !Number.isSafeInteger(expiresAt) || expiresAt <= Date.now()) return;
+  try {
+    const current = JSON.parse(localStorage.getItem(SESSION) ?? 'null');
+    if (typeof current?.expiresAt === 'number' && expiresAt > current.expiresAt) localStorage.setItem(SESSION, JSON.stringify({ ...current, expiresAt }));
+  } catch {
+    // Ignore invalid local metadata; authentication still depends on the HttpOnly cookie.
+  }
 };
 
 const clearSession = function (): void {
+  sessionGeneration++;
   csrfToken = '';
   localStorage.removeItem(SESSION);
   window.dispatchEvent(new Event('vault:unauthorized'));
@@ -34,7 +61,7 @@ const sessionInfo = async function (): Promise<SessionInfo> {
   pendingSession ??= fetch('/session', { credentials: 'same-origin', cache: 'no-store', redirect: 'error' }).then(async (response) => {
     if (!response.ok) throw new ApiError(response.status);
     const info: SessionInfo = await response.json();
-    rememberSession(info);
+    await rememberSession(info);
     return info;
   }).finally(() => { pendingSession = undefined; });
   return pendingSession;
@@ -57,6 +84,7 @@ const request = async function (path: string, init: RequestInit = {}): Promise<R
   }
   const result = await fetch(path, { ...init, headers, cache: 'no-store', credentials: 'same-origin', redirect: 'error' });
   if (result.status === 401) clearSession();
+  else rememberExpiry(result.headers.get('X-Session-Expires-At'));
   if (!result.ok) throw new ApiError(result.status);
   return result;
 };
@@ -64,7 +92,7 @@ const request = async function (path: string, init: RequestInit = {}): Promise<R
 const json = async function <T>(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST'): Promise<T> {
   const response = await request(path, { method, ...(body === undefined ? {} : { body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } }) });
   const result = response.status === 204 ? undefined : await response.json();
-  if (path === '/login') rememberSession(result);
+  if (path === '/login') await rememberSession(result);
   return result as T;
 };
 
@@ -88,6 +116,7 @@ const upload = async function (path: string, data: FormData, onProgress: (progre
     xhr.upload.onload = () => onProgress(1);
     xhr.onload = () => {
       if (xhr.status === 401) clearSession();
+      else rememberExpiry(xhr.getResponseHeader('X-Session-Expires-At'));
       if (xhr.status >= 200 && xhr.status < 300) resolve();
       else reject(new ApiError(xhr.status));
     };
