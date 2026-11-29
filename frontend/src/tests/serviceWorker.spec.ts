@@ -51,7 +51,7 @@ test('versions the app cache by build and image content and reloads every precac
   const requests = addAll.mock.calls[0][0] as Request[];
   expect(requests.map((request) => new URL(request.url).pathname)).toEqual(['/index.html', '/logo.png', '/icon-32.png']);
   expect(requests.every((request) => request.cache === 'reload')).toBe(true);
-  expect(addAll.mock.invocationCallOrder[0]).toBeLessThan(skipWaiting.mock.invocationCallOrder[0]);
+  expect(skipWaiting).not.toHaveBeenCalled();
 });
 
 test('serves a static asset from the app cache without a network request', async () => {
@@ -120,18 +120,20 @@ const mediaResponse = async function (method = 'GET', size = 10_000_000, downloa
     })
   };
   Object.assign(self, { location: { origin: 'https://vault.test' }, clients: { get: vi.fn().mockResolvedValue(client) } });
+  let lifetime: Promise<unknown> | undefined;
   let response: Promise<Response> | undefined;
-  const waitUntil = vi.fn();
   const handler = handlers.get('fetch') as unknown as (event: { request: Request; clientId: string; waitUntil: (promise: Promise<unknown>) => void; respondWith: (promise: Promise<Response>) => void }) => void;
   handler({
     request: new Request('https://vault.test/__media/id/video/owner' + (download ? '?download=job' : ''), { method }),
     clientId: 'owner',
-    waitUntil,
+    waitUntil: (promise) => {
+      lifetime = promise;
+    },
     respondWith: (value) => {
       response = value;
     }
   });
-  return { response: await response!, client, waitUntil };
+  return { response: await response!, client, lifetime };
 };
 
 test('virtual HEAD requests never start a download or prefetch', async () => {
@@ -158,14 +160,66 @@ test('cancelling native consumption forwards cancellation to the page and stops 
 });
 
 test('download completion waits for the full stream and reports exact plaintext byte counts', async () => {
-  const { response, client, waitUntil } = await mediaResponse('GET', 10_000_000, true);
+  const { response, client, lifetime } = await mediaResponse('GET', 10_000_000, true);
   expect((await response.arrayBuffer()).byteLength).toBe(10_000_000);
-  expect(waitUntil).not.toHaveBeenCalled();
+  await lifetime;
   expect(client.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'vault:download', downloadId: 'job', status: 'complete', received: 10_000_000, total: 10_000_000 }));
 });
 
 test('a short block fails the stream instead of reporting a completed download', async () => {
-  const { response, client } = await mediaResponse('GET', 100, true, true);
+  const { response, client, lifetime } = await mediaResponse('GET', 100, true, true);
   await expect(response.arrayBuffer()).rejects.toThrow('length');
+  await lifetime;
   expect(client.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'vault:download', status: 'error', received: 0, total: 100 }));
+});
+
+test('local heartbeats are extendable events and acknowledge the active download IDs', async () => {
+  let done: Promise<unknown> | undefined;
+  const port = { postMessage: vi.fn() };
+  const handler = handlers.get('message') as unknown as (event: { data: { type: string }; ports: (typeof port)[]; waitUntil: (promise: Promise<unknown>) => void }) => void;
+  handler({
+    data: { type: 'vault:heartbeat' },
+    ports: [port],
+    waitUntil: (promise) => {
+      done = promise;
+    }
+  });
+  await done;
+  expect(port.postMessage).toHaveBeenCalledWith({ downloads: [] });
+});
+
+test('heartbeat leases overlap the fetch lease without keeping one event pending indefinitely', async () => {
+  vi.useFakeTimers();
+  try {
+    const { response, lifetime } = await mediaResponse('GET', 10_000_000, true);
+    let fetchReleased = false;
+    void lifetime!.then(() => {
+      fetchReleased = true;
+    });
+    await vi.advanceTimersByTimeAsync(10_000);
+    let heartbeatLifetime: Promise<unknown> | undefined;
+    let heartbeatReleased = false;
+    const port = { postMessage: vi.fn() };
+    const handler = handlers.get('message') as unknown as (event: { data: { type: string }; ports: (typeof port)[]; waitUntil: (promise: Promise<unknown>) => void }) => void;
+    handler({
+      data: { type: 'vault:heartbeat' },
+      ports: [port],
+      waitUntil: (promise) => {
+        heartbeatLifetime = promise;
+      }
+    });
+    void heartbeatLifetime!.then(() => {
+      heartbeatReleased = true;
+    });
+    expect(port.postMessage).toHaveBeenCalledWith({ downloads: ['job'] });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(fetchReleased).toBe(true);
+    expect(heartbeatReleased).toBe(false);
+    await response.body!.cancel();
+    await heartbeatLifetime;
+    expect(heartbeatReleased).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
 });

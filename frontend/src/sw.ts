@@ -5,6 +5,7 @@ import { transferEnd } from './lib/transferSizing';
 
 interface ActiveDownload {
   stop: () => void;
+  done: Promise<void>;
 }
 
 const activeDownloads = new Map<string, ActiveDownload>();
@@ -18,7 +19,7 @@ sw.addEventListener('install', (event) => {
       const paths = await (await fetch('/precache.json', { cache: 'no-store' })).json();
       const cache = await caches.open(cacheName);
       await cache.addAll(paths.map((path: string) => new Request(path, { cache: 'reload' })));
-      await sw.skipWaiting();
+      // Updates remain waiting until every tab using the previous worker has closed.
     })()
   );
 });
@@ -32,7 +33,23 @@ sw.addEventListener('activate', (event) => {
   );
 });
 
+/** Short, overlapping leases avoid a single event reaching browser execution limits on long downloads. */
+const holdWorker = function (done: Promise<unknown>) {
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, 20_000);
+    void done.finally(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+};
+
 sw.addEventListener('message', (event) => {
+  if (event.data?.type === 'vault:heartbeat') {
+    event.ports[0]?.postMessage({ downloads: [...activeDownloads.keys()] });
+    event.waitUntil(holdWorker(Promise.all([...activeDownloads.values()].map((download) => download.done))));
+    return;
+  }
   if (event.data?.type === 'vault:abort-download') {
     activeDownloads.get(event.data.downloadId)?.stop();
     return;
@@ -62,27 +79,36 @@ const ask = function (client: Client, payload: Record<string, unknown>): Promise
 };
 
 const media = async function (event: FetchEvent): Promise<Response> {
+  let release!: () => void;
+  const lifetime = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  event.waitUntil(holdWorker(lifetime));
   const owner = new URL(event.request.url).pathname.split('/')[4];
   const client = await sw.clients.get(owner || event.clientId || '');
   if (!client) {
+    release();
     return new Response(null, { status: 401 });
   }
   try {
     const url = event.request.url,
       info = await ask(client, { url, info: true });
     if (!info.size) {
+      release();
       return new Response(null, { status: 416, headers: { 'Content-Range': 'bytes */0' } });
     }
     let start: number, end: number;
     try {
       [start, end] = range(event.request.headers.get('Range'), info.size);
     } catch {
+      release();
       return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${info.size}` } });
     }
     const ranged = event.request.headers.has('Range'),
       download = new URL(url).searchParams.has('download');
     const downloadId = new URL(url).searchParams.get('download') ?? '';
     if (download && (start !== 0 || end !== info.size - 1 || activeDownloads.has(downloadId))) {
+      release();
       client.postMessage({ type: 'vault:download', downloadId, status: 'error', received: 0, total: info.size, reason: 'range' });
       return new Response(null, { status: 416 });
     }
@@ -103,6 +129,7 @@ const media = async function (event: FetchEvent): Promise<Response> {
       ended = true;
       if (download) activeDownloads.delete(downloadId);
       notify(status, reason);
+      release();
     };
     const cancel = function () {
       try {
@@ -153,8 +180,10 @@ const media = async function (event: FetchEvent): Promise<Response> {
             },
             { highWaterMark: 1 }
           );
-    if (event.request.method !== 'HEAD' && download) {
+    if (event.request.method === 'HEAD') release();
+    else if (download) {
       activeDownloads.set(downloadId, {
+        done: lifetime,
         stop: () => {
           cancelled = true;
           cancel();
@@ -183,6 +212,7 @@ const media = async function (event: FetchEvent): Promise<Response> {
       }
     });
   } catch {
+    release();
     return new Response(null, { status: 503 });
   }
 };

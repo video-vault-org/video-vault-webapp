@@ -14,6 +14,7 @@ interface DownloadState {
 interface DownloadJob extends DownloadState {
   frame: HTMLIFrameElement;
   worker: ServiceWorker;
+  startedAt: number;
 }
 
 interface MediaEntry extends Awaited<ReturnType<typeof openMedia>> {
@@ -27,6 +28,7 @@ const media = new Map<string, MediaEntry>();
 const downloads = new Map<string, DownloadJob>();
 const listeners = new Set<() => void>();
 let snapshot: DownloadState[] = [];
+let heartbeat: ReturnType<typeof setInterval> | undefined;
 let mediaGeneration = 0;
 
 const publish = function () {
@@ -54,6 +56,10 @@ const releaseIfIdle = function (id: string) {
   if (item && !item.overlayOpen && ![...downloads.values()].some((job) => job.mediaId === id && active(job))) {
     item.dispose();
     media.delete(id);
+  }
+  if (!media.size && heartbeat !== undefined) {
+    clearInterval(heartbeat);
+    heartbeat = undefined;
   }
 };
 
@@ -93,6 +99,45 @@ const clearMediaEntries = function (reason: string) {
   for (const item of media.values()) item.dispose();
   media.clear();
   for (const job of downloads.values()) job.frame.remove();
+  if (heartbeat !== undefined) clearInterval(heartbeat);
+  heartbeat = undefined;
+};
+
+/** Heartbeats are local worker messages, never backend requests or session renewals. */
+const ensureHeartbeat = function () {
+  if (heartbeat !== undefined) return;
+  heartbeat = setInterval(() => {
+    for (const worker of new Set([...media.values()].map((item) => item.worker))) {
+      const channel = new MessageChannel();
+      const fail = function () {
+        for (const job of downloads.values()) if (job.worker === worker && active(job)) finishDownload(job, 'error', 'worker-unavailable');
+      };
+      const timer = setTimeout(() => {
+        channel.port1.close();
+        fail();
+      }, 5000);
+      channel.port1.onmessage = (event) => {
+        clearTimeout(timer);
+        channel.port1.close();
+        const running = event.data?.downloads;
+        if (!Array.isArray(running)) {
+          fail();
+          return;
+        }
+        for (const job of downloads.values()) {
+          if (job.worker !== worker || !active(job)) continue;
+          if ((job.status === 'streaming' && !running.includes(job.id)) || (job.status === 'starting' && Date.now() - job.startedAt > 60_000)) finishDownload(job, 'error', 'worker-unavailable');
+        }
+      };
+      try {
+        worker.postMessage({ type: 'vault:heartbeat' }, [channel.port2]);
+      } catch {
+        clearTimeout(timer);
+        channel.port1.close();
+        fail();
+      }
+    }
+  }, 10_000);
 };
 
 /** Starts one native streamed download while its video overlay remains open. */
@@ -107,11 +152,12 @@ const startDownload = function (url: string) {
   const frame = document.createElement('iframe');
   frame.hidden = true;
   frame.title = 'VideoVault';
-  const job: DownloadJob = { id, mediaId, title: item.title, received: 0, total: item.size, status: 'starting', frame, worker: item.worker };
+  const job: DownloadJob = { id, mediaId, title: item.title, received: 0, total: item.size, status: 'starting', frame, worker: item.worker, startedAt: Date.now() };
   downloads.set(id, job);
   document.body.append(frame);
   target.searchParams.set('download', id);
   frame.src = target.href;
+  ensureHeartbeat();
   publish();
 };
 
@@ -168,6 +214,8 @@ const installMediaBridge = function () {
     for (const job of downloads.values()) if (active(job)) finishDownload(job, 'error', 'worker-changed');
     for (const item of media.values()) item.dispose();
     media.clear();
+    if (heartbeat !== undefined) clearInterval(heartbeat);
+    heartbeat = undefined;
   };
 
   navigator.serviceWorker?.addEventListener('message', handler);
@@ -257,6 +305,7 @@ const mediaUrl = async function (video: PlainVideo, keys: Keys) {
       throw new DOMException('Aborted', 'AbortError');
     }
     media.set(id, { ...reader, title: video.plainTitle, overlayOpen: true, worker: navigator.serviceWorker.controller!, streams: new Map() });
+    ensureHeartbeat();
     return {
       url: `/__media/${id}/${video.videoId}/${owner}`,
       dispose: () => {

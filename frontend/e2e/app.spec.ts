@@ -359,9 +359,15 @@ test('updates cached branding without rebuilding, preserves unrelated caches and
   await page.evaluate(async () => {
     await (await navigator.serviceWorker.getRegistration())!.update();
   });
-  await expect
-    .poll(() => page.evaluate(async () => (await caches.keys()).find((name) => name.startsWith('vault-shell-'))))
-    .toContain(version);
+  await expect.poll(() => page.evaluate(async () => (await navigator.serviceWorker.getRegistration())?.waiting?.state)).toBe('installed');
+  await expect(page.getByText('Update verfügbar.', { exact: false })).toBeVisible();
+  const context = page.context();
+  await page.close();
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  page = await context.newPage();
+  await page.goto('/');
+  await page.waitForFunction(() => navigator.serviceWorker.controller?.state === 'activated');
+  await expect.poll(() => page.evaluate(async () => (await caches.keys()).find((name) => name.startsWith('vault-shell-')))).toContain(version);
   expect(await page.evaluate(() => caches.has('branding-unrelated'))).toBe(true);
   expect(await page.evaluate(async (name) => (await caches.keys()).includes(name!), first)).toBe(false);
   const replacement = await page.evaluate(async () =>

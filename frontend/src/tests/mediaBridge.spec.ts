@@ -69,7 +69,7 @@ test('prepares media only after the worker handshake and clears all preparation 
   expect(openMedia).toHaveBeenCalledExactlyOnceWith(video, keys);
   expect(worker.postMessage).toHaveBeenCalledExactlyOnceWith({ type: 'vault:client' }, [channels[0].port2]);
   expect(channels[0].port1.close).toHaveBeenCalledOnce();
-  expect(vi.getTimerCount()).toBe(0);
+  expect(vi.getTimerCount()).toBe(1);
   expect(console.error).not.toHaveBeenCalled();
   result.dispose();
 });
@@ -91,7 +91,7 @@ test('requests takeover from an active worker before opening a file on an uncont
   expect(worker.postMessage.mock.calls.map(([message]) => message.type)).toEqual(['vault:claim', 'vault:client']);
   expect(openMedia).toHaveBeenCalledOnce();
   expect(listeners.has('controllerchange')).toBe(false);
-  expect(vi.getTimerCount()).toBe(0);
+  expect(vi.getTimerCount()).toBe(1);
   result.dispose();
 });
 
@@ -186,6 +186,41 @@ test('an incomplete completion message becomes an explicit error', async () => {
   await workerMessage({ type: 'vault:download', downloadId: job.id, status: 'complete', received: 12, total: 100 });
   expect(downloadSnapshot()[0].status).toBe('error');
   cleanup();
+});
+
+test('heartbeats keep a download alive while its overlay is open without any backend request', async () => {
+  vi.useFakeTimers();
+  const cleanup = installMediaBridge();
+  const view = await mediaUrl(video, keys);
+  startDownload(view.url);
+  const job = downloadSnapshot()[0];
+  await workerMessage({ type: 'vault:download', downloadId: job.id, status: 'started', received: 0, total: 100 });
+  worker.postMessage.mockImplementation((message: { type: string }) => {
+    if (message.type === 'vault:heartbeat') channels.at(-1)?.port1.onmessage?.({ data: { downloads: [job.id] } });
+  });
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(worker.postMessage).toHaveBeenCalledWith({ type: 'vault:heartbeat' }, expect.any(Array));
+  expect(downloadSnapshot()[0].status).toBe('streaming');
+  cleanup();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test('a missing worker acknowledgement warns and closing the overlay releases the reader', async () => {
+  vi.useFakeTimers();
+  const cleanup = installMediaBridge();
+  const reader = { size: 100, mime: 'video/mp4', read: vi.fn(), cancel: vi.fn(), dispose: vi.fn() };
+  vi.mocked(openMedia).mockResolvedValueOnce(reader);
+  const view = await mediaUrl(video, keys);
+  startDownload(view.url);
+  worker.postMessage.mockImplementation(() => {});
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(downloadSnapshot()[0]).toMatchObject({ status: 'error', reason: 'worker-unavailable' });
+  expect(reader.dispose).not.toHaveBeenCalled();
+  view.dispose();
+  expect(reader.dispose).toHaveBeenCalledOnce();
+  expect(document.querySelector('iframe')).toBeNull();
+  cleanup();
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 test('locking releases the reader and clears the plaintext title while preserving an interruption warning', async () => {

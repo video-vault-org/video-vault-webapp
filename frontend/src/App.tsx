@@ -509,6 +509,7 @@ const Application = function () {
     [invitationPassword, setInvitationPassword] = useState(''),
     [passwordWarning, setPasswordWarning] = useState(false),
     [workerWarning, setWorkerWarning] = useState(false),
+    [workerUpdate, setWorkerUpdate] = useState(false),
     [invitation, setInvitation] = useState(readInvitation);
   const resetSession = useCallback(() => {
     localStorage.removeItem(SESSION);
@@ -562,6 +563,10 @@ const Application = function () {
 
     const workerWarning = () => setWorkerWarning(true);
 
+    const workerUpdate = function () {
+      setWorkerUpdate(true);
+    };
+
     const storage = (event: StorageEvent) => {
       if (event.key === SESSION) {
         try {
@@ -585,12 +590,18 @@ const Application = function () {
 
     window.addEventListener('vault:worker-error', workerWarning);
 
+    window.addEventListener('vault:worker-update', workerUpdate);
+    void navigator.serviceWorker?.getRegistration?.().then((registration) => {
+      if (registration?.waiting && registration.active) setWorkerUpdate(true);
+    }).catch(() => {});
+
     window.addEventListener('storage', storage);
 
     return () => {
       cleanup();
       window.removeEventListener('vault:password-check-unavailable', passwordWarning);
       window.removeEventListener('vault:worker-error', workerWarning);
+      window.removeEventListener('vault:worker-update', workerUpdate);
       window.removeEventListener('storage', storage);
     };
   }, []);
@@ -649,6 +660,7 @@ const Application = function () {
           )}
         </p>
       )}
+      {workerUpdate && <p className="notice" role="status">{t('Update verfügbar. Schließe nach Abschluss deiner Downloads alle VideoVault-Tabs und öffne die App erneut.', 'Update available. After your downloads finish, close all VideoVault tabs and reopen the app.')}</p>}
       {config && <ErrorMessage text={task.error} />}
       {!config ? (
         <main className="loading">

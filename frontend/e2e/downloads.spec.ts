@@ -36,6 +36,7 @@ const host = async function (page: Page, { size = 16 * 1024 ** 2, delay = 50 }: 
         navigator.serviceWorker.controller!.postMessage({ type: 'vault:client' }, [channel.port2]);
       });
       (document.querySelector('a') as HTMLAnchorElement).href = `/__media/probe/video/${owner}?download=probe`;
+      window.setInterval(() => navigator.serviceWorker.controller?.postMessage({ type: 'vault:heartbeat' }), 10_000);
     },
     { size, delay }
   );
@@ -51,4 +52,36 @@ test('a streamed download reports progress and completion with the expected byte
   expect((await stat((await download.path())!)).size).toBe(size);
   expect(await page.evaluate(() => (window as unknown as { downloadProbe: { messages: { status?: string }[] } }).downloadProbe.messages.at(-1)?.status)).toBe('complete');
   expect(await page.evaluate(() => (window as unknown as { downloadProbe: { messages: { status?: string }[] } }).downloadProbe.messages.map((message) => message.status))).toContain('progress');
+});
+
+test('a streamed download survives the Firefox idle window and the extended fetch lifetime', async ({ page }) => {
+  test.setTimeout(120_000);
+  const size = 18 * 120 * 34 * 1024;
+  await host(page, { size, delay: 4000 });
+  const pending = page.waitForEvent('download');
+  await page.click('#download');
+  const download = await pending;
+  expect(await download.failure()).toBeNull();
+  expect((await stat((await download.path())!)).size).toBe(size);
+  expect(await page.evaluate(() => (window as unknown as { downloadProbe: { messages: { status?: string }[] } }).downloadProbe.messages.at(-1)?.status)).toBe('complete');
+});
+
+test('a new worker waits for all controlled tabs instead of truncating an active download', async ({ page, context }) => {
+  const source = await (await page.request.get('/sw.js')).text();
+  await context.route('**/sw.js?regression=next', (route) => route.fulfill({ contentType: 'text/javascript', body: source + '\n// regression update\n' }));
+  await host(page, { delay: 1000 });
+  const other = await context.newPage();
+  await other.goto('/download-regression');
+  const pending = page.waitForEvent('download');
+  await page.click('#download');
+  const download = await pending;
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.register('/sw.js?regression=next');
+  });
+  await expect.poll(() => page.evaluate(async () => (await navigator.serviceWorker.getRegistration())?.waiting?.state)).toBe('installed');
+  expect(await download.failure()).toBeNull();
+  expect((await stat((await download.path())!)).size).toBe(16 * 1024 ** 2);
+  await page.close();
+  expect(await other.evaluate(async () => Boolean((await navigator.serviceWorker.getRegistration())?.waiting))).toBe(true);
+  await other.close();
 });
