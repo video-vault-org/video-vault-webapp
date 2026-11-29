@@ -1,41 +1,187 @@
 import { openMedia } from './ranges';
 import type { Keys, PlainVideo } from './types';
 
-const media = new Map<string, Awaited<ReturnType<typeof openMedia>> & { title: string }>();
+interface DownloadState {
+  id: string;
+  mediaId: string;
+  title: string;
+  received: number;
+  total: number;
+  status: 'starting' | 'streaming' | 'complete' | 'error' | 'cancelled';
+  reason?: string;
+}
+
+interface DownloadJob extends DownloadState {
+  frame: HTMLIFrameElement;
+  worker: ServiceWorker;
+}
+
+interface MediaEntry extends Awaited<ReturnType<typeof openMedia>> {
+  title: string;
+  overlayOpen: boolean;
+  worker: ServiceWorker;
+  streams: Map<string, string | undefined>;
+}
+
+const media = new Map<string, MediaEntry>();
+const downloads = new Map<string, DownloadJob>();
+const listeners = new Set<() => void>();
+let snapshot: DownloadState[] = [];
+let mediaGeneration = 0;
+
+const publish = function () {
+  snapshot = [...downloads.values()].map(({ id, mediaId, title, received, total, status, reason }) => ({ id, mediaId, title, received, total, status, reason }));
+  for (const listener of listeners) listener();
+};
+
+const downloadSnapshot = function () {
+  return snapshot;
+};
+
+const subscribeDownloads = function (listener: () => void) {
+  listeners.add(listener);
+  return function () {
+    listeners.delete(listener);
+  };
+};
+
+const active = function (job: DownloadState) {
+  return job.status === 'starting' || job.status === 'streaming';
+};
+
+const releaseIfIdle = function (id: string) {
+  const item = media.get(id);
+  if (item && !item.overlayOpen && ![...downloads.values()].some((job) => job.mediaId === id && active(job))) {
+    item.dispose();
+    media.delete(id);
+  }
+};
+
+const finishDownload = function (job: DownloadJob, status: DownloadState['status'], reason?: string) {
+  if (!active(job)) return;
+  job.status = status;
+  job.reason = reason;
+  if (status !== 'complete') {
+    try {
+      job.worker.postMessage({ type: 'vault:abort-download', downloadId: job.id });
+    } catch {
+      /* Worker may already be gone. */
+    }
+    const item = media.get(job.mediaId);
+    for (const [streamId, downloadId] of item?.streams ?? []) if (downloadId === job.id) item?.cancel(streamId);
+    job.frame.remove();
+  }
+  publish();
+  releaseIfIdle(job.mediaId);
+};
+
+const cancelDownload = function (id: string) {
+  const job = downloads.get(id);
+  if (job) finishDownload(job, 'cancelled', 'user');
+};
+
+const dismissDownload = function (id: string) {
+  const job = downloads.get(id);
+  if (!job || active(job)) return;
+  job.frame.remove();
+  downloads.delete(id);
+  publish();
+};
+
+const clearMediaEntries = function (reason: string) {
+  for (const job of downloads.values()) if (active(job)) finishDownload(job, 'cancelled', reason);
+  for (const item of media.values()) item.dispose();
+  media.clear();
+  for (const job of downloads.values()) job.frame.remove();
+};
+
+/** Starts one native streamed download while its video overlay remains open. */
+const startDownload = function (url: string) {
+  const target = new URL(url, location.origin);
+  const mediaId = target.pathname.split('/')[2];
+  const item = media.get(mediaId);
+  if (!item || !item.overlayOpen || [...downloads.values()].some(active)) throw new Error('download-unavailable');
+  for (const job of downloads.values()) job.frame.remove();
+  downloads.clear();
+  const id = crypto.randomUUID();
+  const frame = document.createElement('iframe');
+  frame.hidden = true;
+  frame.title = 'VideoVault';
+  const job: DownloadJob = { id, mediaId, title: item.title, received: 0, total: item.size, status: 'starting', frame, worker: item.worker };
+  downloads.set(id, job);
+  document.body.append(frame);
+  target.searchParams.set('download', id);
+  frame.src = target.href;
+  publish();
+};
 
 const installMediaBridge = function () {
   const handler = async (event: MessageEvent) => {
+    if (event.data?.type === 'vault:download') {
+      const job = downloads.get(event.data.downloadId);
+      if (!job || event.source !== job.worker || !active(job)) return;
+      const { status, received, total, reason } = event.data;
+      if (total !== job.total || !Number.isSafeInteger(received) || received < job.received || received > total) {
+        finishDownload(job, 'error', 'length');
+        return;
+      }
+      job.received = received;
+      if (status === 'complete') finishDownload(job, received === total ? 'complete' : 'error', received === total ? undefined : 'length');
+      else if (status === 'error' || status === 'cancelled') finishDownload(job, status, typeof reason === 'string' ? reason : 'stream');
+      else {
+        job.status = 'streaming';
+        publish();
+      }
+      return;
+    }
     if (event.data?.type === 'vault:cancel') {
       const id = new URL(event.data.url).pathname.split('/')[2];
       media.get(id)?.cancel(event.data.streamId);
+      media.get(id)?.streams.delete(event.data.streamId);
       return;
     }
     if (event.data?.type !== 'vault:range' || !event.ports[0]) return;
     const port = event.ports[0];
     try {
-      const path = new URL(event.data.url).pathname.split('/'),
-        item = media.get(path[2]);
-      if (!item) throw new Error('locked');
+      const path = new URL(event.data.url);
+      const id = path.pathname.split('/')[2];
+      const item = media.get(id);
+      const downloadId = path.searchParams.get('download') ?? undefined;
+      const job = downloadId ? downloads.get(downloadId) : undefined;
+      if (!item || (!item.overlayOpen && !job) || (downloadId && (!job || !active(job)))) throw new Error('locked');
       if (event.data.info) {
         port.postMessage({ size: item.size, mime: item.mime, title: item.title });
         return;
       }
+      item.streams.set(event.data.streamId, downloadId);
       const data = await item.read(event.data.from, event.data.to, event.data.streamId, event.data.end);
       port.postMessage({ data }, [data.buffer]);
-    } catch {
-      port.postMessage({ error: true });
+    } catch (error) {
+      // Preserve only a diagnostic category; never send credentials, keys, plaintext or raw exception messages.
+      const reason = error instanceof Error ? error.name : 'Error';
+      port.postMessage({ error: true, reason });
     }
   };
 
-  navigator.serviceWorker?.addEventListener('message', handler);
+  const changed = function () {
+    if (!media.size) return;
+    for (const job of downloads.values()) if (active(job)) finishDownload(job, 'error', 'worker-changed');
+    for (const item of media.values()) item.dispose();
+    media.clear();
+  };
 
+  navigator.serviceWorker?.addEventListener('message', handler);
+  navigator.serviceWorker?.addEventListener('controllerchange', changed);
   return () => {
     navigator.serviceWorker?.removeEventListener('message', handler);
+    navigator.serviceWorker?.removeEventListener('controllerchange', changed);
     clearMedia();
   };
 };
 
 const mediaUrl = async function (video: PlainVideo, keys: Keys) {
+  clearMediaEntries('replaced');
+  const generation = ++mediaGeneration;
   let stage = 'worker-ready';
   try {
     if (!('serviceWorker' in navigator) || !isSecureContext) throw new Error('secure');
@@ -105,12 +251,20 @@ const mediaUrl = async function (video: PlainVideo, keys: Keys) {
     // noinspection JSUnusedAssignment used in catch
     stage = 'file-open';
     const id = crypto.randomUUID();
-    media.set(id, { ...(await openMedia(video, keys)), title: video.plainTitle });
+    const reader = await openMedia(video, keys);
+    if (generation !== mediaGeneration) {
+      reader.dispose();
+      throw new DOMException('Aborted', 'AbortError');
+    }
+    media.set(id, { ...reader, title: video.plainTitle, overlayOpen: true, worker: navigator.serviceWorker.controller!, streams: new Map() });
     return {
       url: `/__media/${id}/${video.videoId}/${owner}`,
       dispose: () => {
-        media.get(id)?.dispose();
-        media.delete(id);
+        const item = media.get(id);
+        if (!item) return;
+        item.overlayOpen = false;
+        for (const job of downloads.values()) if (job.mediaId === id && active(job)) finishDownload(job, 'cancelled', 'overlay-closed');
+        releaseIfIdle(id);
       }
     };
   } catch (error) {
@@ -126,8 +280,12 @@ const mediaUrl = async function (video: PlainVideo, keys: Keys) {
 };
 
 const clearMedia = function () {
-  for (const item of media.values()) item.dispose();
-  media.clear();
+  mediaGeneration++;
+  const interrupted = [...downloads.values()].find((job) => active(job) || job.reason === 'locked');
+  clearMediaEntries('locked');
+  downloads.clear();
+  if (interrupted) downloads.set(interrupted.id, { ...interrupted, title: '', mediaId: '', received: 0, total: 0, status: 'error', reason: 'locked' });
+  publish();
 };
 
-export { installMediaBridge, mediaUrl, clearMedia };
+export { installMediaBridge, mediaUrl, clearMedia, startDownload, cancelDownload, dismissDownload, subscribeDownloads, downloadSnapshot, DownloadState };

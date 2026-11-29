@@ -3,6 +3,12 @@ import { range } from './lib/byteRange';
 import { mediaHeaders } from './lib/mediaSecurity';
 import { transferEnd } from './lib/transferSizing';
 
+interface ActiveDownload {
+  stop: () => void;
+}
+
+const activeDownloads = new Map<string, ActiveDownload>();
+
 const sw = self as unknown as ServiceWorkerGlobalScope,
   cacheName = `vault-shell-${__BUILD_ID__}-__VIDEOVAULT_IMAGES_VERSION__`;
 
@@ -27,6 +33,10 @@ sw.addEventListener('activate', (event) => {
 });
 
 sw.addEventListener('message', (event) => {
+  if (event.data?.type === 'vault:abort-download') {
+    activeDownloads.get(event.data.downloadId)?.stop();
+    return;
+  }
   if (event.data?.type === 'vault:claim') {
     event.waitUntil(sw.clients.claim());
     return;
@@ -34,7 +44,7 @@ sw.addEventListener('message', (event) => {
   if (event.data?.type === 'vault:client' && event.source && 'id' in event.source) event.ports[0]?.postMessage(event.source.id);
 });
 
-const ask = function (client: Client, payload: Record<string, unknown>): Promise<{ size: number; mime: string; title: string; data: Uint8Array }> {
+const ask = function (client: Client, payload: Record<string, unknown>): Promise<{ size: number; mime: string; title: string; data: unknown }> {
   return new Promise((resolve, reject) => {
     const channel = new MessageChannel(),
       timeout = setTimeout(() => {
@@ -44,7 +54,7 @@ const ask = function (client: Client, payload: Record<string, unknown>): Promise
     channel.port1.onmessage = (event) => {
       clearTimeout(timeout);
       channel.port1.close();
-      if (event.data.error) reject(new Error('Media unavailable'));
+      if (event.data.error) reject(new Error(typeof event.data.reason === 'string' ? event.data.reason : 'Media unavailable'));
       else resolve(event.data);
     };
     client.postMessage({ type: 'vault:range', ...payload }, [channel.port2]);
@@ -54,11 +64,15 @@ const ask = function (client: Client, payload: Record<string, unknown>): Promise
 const media = async function (event: FetchEvent): Promise<Response> {
   const owner = new URL(event.request.url).pathname.split('/')[4];
   const client = await sw.clients.get(owner || event.clientId || '');
-  if (!client) return new Response(null, { status: 401 });
+  if (!client) {
+    return new Response(null, { status: 401 });
+  }
   try {
     const url = event.request.url,
       info = await ask(client, { url, info: true });
-    if (!info.size) return new Response(null, { status: 416, headers: { 'Content-Range': 'bytes */0' } });
+    if (!info.size) {
+      return new Response(null, { status: 416, headers: { 'Content-Range': 'bytes */0' } });
+    }
     let start: number, end: number;
     try {
       [start, end] = range(event.request.headers.get('Range'), info.size);
@@ -67,43 +81,89 @@ const media = async function (event: FetchEvent): Promise<Response> {
     }
     const ranged = event.request.headers.has('Range'),
       download = new URL(url).searchParams.has('download');
+    const downloadId = new URL(url).searchParams.get('download') ?? '';
+    if (download && (start !== 0 || end !== info.size - 1 || activeDownloads.has(downloadId))) {
+      client.postMessage({ type: 'vault:download', downloadId, status: 'error', received: 0, total: info.size, reason: 'range' });
+      return new Response(null, { status: 416 });
+    }
     const streamId = crypto.randomUUID();
-    const cancel = function () {
-      client.postMessage({ type: 'vault:cancel', url, streamId });
+    let ended = false;
+    let offset = start;
+    const notify = function (status: string, reason?: string) {
+      if (download) {
+        try {
+          client.postMessage({ type: 'vault:download', downloadId, status, received: offset - start, total: info.size, reason });
+        } catch {
+          /* Owner tab has closed. */
+        }
+      }
     };
-    let offset = start,
-      cancelled = false;
+    const finish = function (status: string, reason?: string) {
+      if (ended) return;
+      ended = true;
+      if (download) activeDownloads.delete(downloadId);
+      notify(status, reason);
+    };
+    const cancel = function () {
+      try {
+        client.postMessage({ type: 'vault:cancel', url, streamId });
+      } catch {
+        /* Owner tab has closed. */
+      }
+    };
+    let cancelled = false;
+    let streamController: ReadableStreamDefaultController<Uint8Array> | undefined;
     const stream =
       event.request.method === 'HEAD'
         ? null
         : new ReadableStream(
             {
+              start(controller) {
+                streamController = controller;
+              },
+
               async pull(controller) {
                 if (cancelled) return;
                 try {
                   if (offset > end) {
                     cancel();
                     controller.close();
+                    finish('complete');
                     return;
                   }
                   const to = transferEnd(offset, end),
                     result = await ask(client, { url, from: offset, to, streamId, end });
                   if (cancelled) return;
+                  if (!(result.data instanceof Uint8Array) || result.data.byteLength !== to - offset + 1) throw new Error('length');
                   controller.enqueue(result.data);
                   offset = to + 1;
+                  notify('progress');
                 } catch (error) {
                   cancel();
                   if (!cancelled) controller.error(error);
+                  finish('error', error instanceof Error ? error.message : 'stream');
                 }
               },
 
               cancel() {
                 cancelled = true;
                 cancel();
+                finish('cancelled', 'browser');
               }
             },
             { highWaterMark: 1 }
           );
+    if (event.request.method !== 'HEAD' && download) {
+      activeDownloads.set(downloadId, {
+        stop: () => {
+          cancelled = true;
+          cancel();
+          streamController?.error(new Error('Download cancelled'));
+          finish('cancelled', 'user');
+        }
+      });
+      notify('started');
+    }
     return new Response(event.request.method === 'HEAD' ? null : stream, {
       status: ranged ? 206 : 200,
       headers: {

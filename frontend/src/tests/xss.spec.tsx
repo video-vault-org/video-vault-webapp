@@ -17,9 +17,15 @@ vi.mock('../lib/crypto', () => ({
   sign: vi.fn()
 }));
 
+// noinspection JSUnusedGlobalSymbols used in vitest
 vi.mock('../lib/mediaBridge', () => ({
-  mediaUrl: vi.fn().mockResolvedValue({ url: '/__media/test', dispose: vi.fn() })
+  mediaUrl: vi.fn().mockResolvedValue({ url: '/__media/test', dispose: vi.fn() }),
+  startDownload: vi.fn(),
+  subscribeDownloads: () => () => {},
+  downloadSnapshot: () => emptyDownloads
 }));
+
+const emptyDownloads: never[] = [];
 
 // noinspection HtmlRequiredAltAttribute, HtmlUnknownTarget
 const attack = '<img src=x onerror="globalThis.compromised=true"><script>alert(1)</script>';

@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { Bootstrap, Keys, PlainVideo, User } from '../lib/types';
-import { mediaUrl } from '../lib/mediaBridge';
+import { mediaUrl, startDownload, subscribeDownloads, downloadSnapshot } from '../lib/mediaBridge';
 import { json } from '../lib/api';
 import { formatValue } from '../lib/catalog';
 import { Dialog, ErrorMessage, useLanguage, useTask } from '../lib/ui';
 import { Comments } from './Comments';
+import { Downloads } from './Downloads';
 
 const VideoOverlay = function ({
   video,
@@ -25,6 +26,8 @@ const VideoOverlay = function ({
 }) {
   const { t, language } = useLanguage(),
     task = useTask();
+  const downloads = useSyncExternalStore(subscribeDownloads, downloadSnapshot);
+  const downloading = downloads.some((item) => item.status === 'starting' || item.status === 'streaming');
   const [src, setSrc] = useState(''),
     [comments, setComments] = useState(false);
 
@@ -68,11 +71,19 @@ const VideoOverlay = function ({
             <p>{t('Player wird vorbereitet …', 'Preparing player …')}</p>
           )}
         </div>
-        <iframe name="vault-download" title={t('Download', 'Download')} hidden />
         <ErrorMessage text={task.error} />
         <div className="actions">
           {src && (
-            <a className="button" href={`${src}?download=1`} target="vault-download">
+            <a className="button" href={`${src}?download=1`} aria-disabled={downloading} onClick={(event) => {
+              event.preventDefault();
+              if (!downloading) {
+                try {
+                  startDownload(src);
+                } catch {
+                  task.setError(t('Download konnte nicht gestartet werden.', 'Download could not be started.'));
+                }
+              }
+            }}>
               {t('Herunterladen', 'Download')}
             </a>
           )}
@@ -106,6 +117,7 @@ const VideoOverlay = function ({
             {t('Löschen', 'Delete')}
           </button>
         </div>
+        <Downloads mediaId={src.split('/')[2] ?? ''} />
         <p className="recorded">
           {formatValue(video.recorded, { type: config.meta.recorded.withTime ? 'datetime' : 'date' }, language)}
         </p>
@@ -122,8 +134,8 @@ const VideoOverlay = function ({
         </dl>
         <small className="muted">
           {t(
-            'Für Wiedergabe und Downloads ist eine Internetverbindung erforderlich. Außerdem muss diese Videoansicht solange geöffnet bleiben.',
-            'An internet connection is required for playback and downloads. Additionally, this video view must remain open.'
+            'Für Wiedergabe und Downloads ist eine Internetverbindung erforderlich. Lass diese Videoansicht und den App-Tab geöffnet und entsperrt, bis der Download abgeschlossen ist. Das Schließen dieser Ansicht bricht den Download ab.',
+            'Playback and downloads require an internet connection. Keep this video view and the app tab open and unlocked until the download finishes. Closing this view cancels the download.'
           )}
         </small>
       </Dialog>

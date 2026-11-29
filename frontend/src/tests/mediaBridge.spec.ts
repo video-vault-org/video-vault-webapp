@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { mediaUrl, clearMedia } from '../lib/mediaBridge';
+import { mediaUrl, clearMedia, installMediaBridge, startDownload, downloadSnapshot } from '../lib/mediaBridge';
 import { openMedia } from '../lib/ranges';
 import { errorText } from '../lib/ui';
 import type { Keys, PlainVideo } from '../lib/types';
@@ -134,4 +134,81 @@ test.each(['de', 'en'])('provides specific service worker messages in %s', (lang
     expect(message).toMatch(/service worker/i);
     expect(message).not.toMatch(/Vorgang fehlgeschlagen|Operation failed/);
   }
+});
+
+const workerMessage = function (data: unknown, ports: unknown[] = []) {
+  return (listeners.get('message') as unknown as (event: unknown) => Promise<void>)({ data, ports, source: worker });
+};
+
+test('closing the overlay cancels its download, releases the reader and rejects subsequent reads', async () => {
+  const cleanup = installMediaBridge();
+  const reader = { size: 100, mime: 'video/mp4', read: vi.fn(async () => new Uint8Array(100)), cancel: vi.fn(), dispose: vi.fn() };
+  vi.mocked(openMedia).mockResolvedValueOnce(reader);
+  const view = await mediaUrl(video, keys);
+  startDownload(view.url);
+  const job = downloadSnapshot()[0];
+  const port = { postMessage: vi.fn() };
+  await workerMessage({ type: 'vault:range', url: new URL(view.url + '?download=' + job.id, location.origin).href, from: 0, to: 99, end: 99, streamId: 'download-stream' }, [port]);
+  expect(reader.read).toHaveBeenCalledWith(0, 99, 'download-stream', 99);
+  expect(port.postMessage).toHaveBeenCalledWith({ data: expect.any(Uint8Array) }, expect.any(Array));
+  view.dispose();
+  expect(downloadSnapshot()[0]).toMatchObject({ status: 'cancelled', reason: 'overlay-closed' });
+  expect(reader.cancel).toHaveBeenCalledWith('download-stream');
+  expect(reader.dispose).toHaveBeenCalledOnce();
+  expect(worker.postMessage).toHaveBeenCalledWith({ type: 'vault:abort-download', downloadId: job.id });
+  expect(document.querySelector('iframe')).toBeNull();
+  await workerMessage({ type: 'vault:range', url: new URL(view.url + '?download=' + job.id, location.origin).href, from: 0, to: 99, streamId: 'late-read' }, [port]);
+  expect(port.postMessage).toHaveBeenLastCalledWith({ error: true, reason: 'Error' });
+  expect(reader.read).toHaveBeenCalledOnce();
+  await workerMessage({ type: 'vault:download', downloadId: job.id, status: 'complete', received: 100, total: 100 });
+  expect(downloadSnapshot()[0].status).toBe('cancelled');
+  cleanup();
+});
+
+test('opening another video cancels the previous download and disposes its reader', async () => {
+  const cleanup = installMediaBridge();
+  const reader = { size: 100, mime: 'video/mp4', read: vi.fn(), cancel: vi.fn(), dispose: vi.fn() };
+  vi.mocked(openMedia).mockResolvedValueOnce(reader);
+  const first = await mediaUrl(video, keys);
+  startDownload(first.url);
+  const second = await mediaUrl({ ...video, videoId: 'v2' }, keys);
+  expect(downloadSnapshot()[0]).toMatchObject({ status: 'cancelled', reason: 'replaced' });
+  expect(reader.dispose).toHaveBeenCalled();
+  second.dispose();
+  cleanup();
+});
+
+test('an incomplete completion message becomes an explicit error', async () => {
+  const cleanup = installMediaBridge();
+  const view = await mediaUrl(video, keys);
+  startDownload(view.url);
+  const job = downloadSnapshot()[0];
+  await workerMessage({ type: 'vault:download', downloadId: job.id, status: 'complete', received: 12, total: 100 });
+  expect(downloadSnapshot()[0].status).toBe('error');
+  cleanup();
+});
+
+test('locking releases the reader and clears the plaintext title while preserving an interruption warning', async () => {
+  const cleanup = installMediaBridge();
+  const reader = { size: 100, mime: 'video/mp4', read: vi.fn(), cancel: vi.fn(), dispose: vi.fn() };
+  vi.mocked(openMedia).mockResolvedValueOnce(reader);
+  const view = await mediaUrl(video, keys);
+  startDownload(view.url);
+  clearMedia();
+  expect(downloadSnapshot()[0]).toMatchObject({ title: '', mediaId: '', total: 0, received: 0, status: 'error', reason: 'locked' });
+  expect(reader.dispose).toHaveBeenCalledOnce();
+  expect(document.querySelector('iframe')).toBeNull();
+  cleanup();
+});
+
+test('an unexpected worker takeover cancels the download and releases its reader', async () => {
+  const cleanup = installMediaBridge();
+  const reader = { size: 100, mime: 'video/mp4', read: vi.fn(), cancel: vi.fn(), dispose: vi.fn() };
+  vi.mocked(openMedia).mockResolvedValueOnce(reader);
+  const view = await mediaUrl(video, keys);
+  startDownload(view.url);
+  listeners.get('controllerchange')!();
+  expect(downloadSnapshot()[0]).toMatchObject({ status: 'error', reason: 'worker-changed' });
+  expect(reader.dispose).toHaveBeenCalledOnce();
+  cleanup();
 });

@@ -181,6 +181,23 @@ test('analyzes local MP4, encrypts upload, changes metadata/files and deletes th
   expect((videoPackets[0].size - 40) % stride).toBe(0);
   expect(videoPackets[1].size % stride).toBe(0);
   expect(videoPackets.every((packet) => packet.size <= 4 * 1024 ** 2)).toBe(true);
+  await page.route('**/api/video/file/**', async (route) => {
+    if (route.request().method() === 'GET') await new Promise((resolve) => setTimeout(resolve, 500));
+    await route.continue();
+  });
+  await page.getByRole('button', { name: 'Mehr Details', exact: true }).first().click();
+  await expect(page.getByRole('link', { name: 'Herunterladen', exact: true })).toBeVisible();
+  const pendingDownload = page.waitForEvent('download');
+  await page.getByRole('link', { name: 'Herunterladen', exact: true }).click();
+  await pendingDownload;
+  const downloadStatus = page.getByRole('dialog').getByRole('region', { name: 'Video-Download', exact: true });
+  await expect(downloadStatus).toBeVisible();
+  await expect(downloadStatus.getByRole('status')).toHaveText(/^Download: \d+%$/);
+  await page.getByRole('dialog').getByRole('button', { name: 'Schließen', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Video-Download', exact: true })).toHaveCount(0);
+  await expect(page.getByText('Alle Daten an den Browser übertragen.', { exact: false })).not.toBeVisible();
+  await page.unrouteAll({ behavior: 'wait' });
+
   await page.getByRole('combobox', { name: 'Kategorie' }).selectOption('Travel');
   await expect(page.locator('.video-card')).toHaveCount(1);
   await page.getByRole('combobox', { name: 'Kategorie' }).selectOption('');
@@ -188,11 +205,13 @@ test('analyzes local MP4, encrypts upload, changes metadata/files and deletes th
     .locator('.video-card')
     .filter({ has: page.getByRole('heading', { name: 'Browser upload', exact: true }) });
   await card.getByRole('button', { name: 'Mehr Details', exact: true }).click();
+  await expect(page.getByRole('dialog').getByRole('region', { name: 'Video-Download', exact: true })).toHaveCount(0);
   await expect.poll(() => page.locator('video').evaluate((element) => (element as HTMLVideoElement).duration)).toBeGreaterThan(0);
   const downloaded = page.waitForEvent('download');
   await page.getByRole('link', { name: 'Herunterladen', exact: true }).click();
   const downloadedFile = await downloaded;
   expect((await readFile((await downloadedFile.path())!)).equals(largeVideo)).toBe(true);
+  await expect(page.getByRole('dialog').getByRole('region', { name: 'Video-Download', exact: true })).toContainText('Alle Daten an den Browser übertragen.');
   await page.getByRole('button', { name: 'Bearbeiten', exact: true }).click();
   dialog = page.getByRole('dialog', { name: 'Video bearbeiten', exact: true });
   await expect(dialog.getByRole('combobox', { name: 'Kategorie' })).toHaveValue('Travel');

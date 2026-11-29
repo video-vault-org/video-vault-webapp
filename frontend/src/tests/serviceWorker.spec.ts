@@ -104,23 +104,34 @@ test('activation removes old app caches while retaining the current cache and un
   expect(claim).toHaveBeenCalledOnce();
 });
 
-const mediaResponse = async function (method = 'GET', size = 10_000_000) {
-  vi.stubGlobal('MessageChannel', class {
-    port1 = { onmessage: null as ((event: { data: unknown }) => void) | null, close: vi.fn() };
-    // noinspection JSUnusedGlobalSymbols used by vitest
-    port2 = { postMessage: (data: unknown) => queueMicrotask(() => this.port1.onmessage?.({ data })) };
-  });
+const mediaResponse = async function (method = 'GET', size = 10_000_000, download = false, short = false) {
+  vi.stubGlobal(
+    'MessageChannel',
+    class {
+      port1 = { onmessage: null as ((event: { data: unknown }) => void) | null, close: vi.fn() };
+      // noinspection JSUnusedGlobalSymbols used by vitest
+      port2 = { postMessage: (data: unknown) => queueMicrotask(() => this.port1.onmessage?.({ data })) };
+    }
+  );
   const client = {
     postMessage: vi.fn((message: { type: string; info?: boolean; from: number; to: number }, ports?: { postMessage: (data: unknown) => void }[]) => {
-      if (message.type === 'vault:cancel') return;
-      ports![0].postMessage(message.info ? { size, mime: 'video/mp4', title: 'My video' } : { data: new Uint8Array(message.to - message.from + 1) });
+      if (message.type !== 'vault:range') return;
+      ports![0].postMessage(message.info ? { size, mime: 'video/mp4', title: 'My video' } : { data: new Uint8Array(message.to - message.from + (short ? 0 : 1)) });
     })
   };
   Object.assign(self, { location: { origin: 'https://vault.test' }, clients: { get: vi.fn().mockResolvedValue(client) } });
   let response: Promise<Response> | undefined;
-  const handler = handlers.get('fetch') as unknown as (event: { request: Request; clientId: string; respondWith: (promise: Promise<Response>) => void }) => void;
-  handler({ request: new Request('https://vault.test/__media/id/video/owner', { method }), clientId: 'owner', respondWith: (value) => { response = value; } });
-  return { response: await response!, client };
+  const waitUntil = vi.fn();
+  const handler = handlers.get('fetch') as unknown as (event: { request: Request; clientId: string; waitUntil: (promise: Promise<unknown>) => void; respondWith: (promise: Promise<Response>) => void }) => void;
+  handler({
+    request: new Request('https://vault.test/__media/id/video/owner' + (download ? '?download=job' : ''), { method }),
+    clientId: 'owner',
+    waitUntil,
+    respondWith: (value) => {
+      response = value;
+    }
+  });
+  return { response: await response!, client, waitUntil };
 };
 
 test('virtual HEAD requests never start a download or prefetch', async () => {
@@ -136,11 +147,7 @@ test('streams approximately 4 MiB in complete chunk groups and releases the stre
   expect((await response.arrayBuffer()).byteLength).toBe(10_000_000);
   const ranges = client.postMessage.mock.calls.map(([message]) => message).filter((message) => message.type === 'vault:range' && !message.info);
   const block = 120 * 34 * 1024;
-  expect(ranges).toEqual([
-    expect.objectContaining({ from: 0, to: block - 1, end: 9_999_999 }),
-    expect.objectContaining({ from: block, to: block * 2 - 1 }),
-    expect.objectContaining({ from: block * 2, to: 9_999_999 })
-  ]);
+  expect(ranges).toEqual([expect.objectContaining({ from: 0, to: block - 1, end: 9_999_999 }), expect.objectContaining({ from: block, to: block * 2 - 1 }), expect.objectContaining({ from: block * 2, to: 9_999_999 })]);
   expect(client.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'vault:cancel' }));
 });
 
@@ -148,4 +155,17 @@ test('cancelling native consumption forwards cancellation to the page and stops 
   const { response, client } = await mediaResponse();
   await response.body!.cancel();
   expect(client.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'vault:cancel' }));
+});
+
+test('download completion waits for the full stream and reports exact plaintext byte counts', async () => {
+  const { response, client, waitUntil } = await mediaResponse('GET', 10_000_000, true);
+  expect((await response.arrayBuffer()).byteLength).toBe(10_000_000);
+  expect(waitUntil).not.toHaveBeenCalled();
+  expect(client.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'vault:download', downloadId: 'job', status: 'complete', received: 10_000_000, total: 10_000_000 }));
+});
+
+test('a short block fails the stream instead of reporting a completed download', async () => {
+  const { response, client } = await mediaResponse('GET', 100, true, true);
+  await expect(response.arrayBuffer()).rejects.toThrow('length');
+  expect(client.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'vault:download', status: 'error', received: 0, total: 100 }));
 });
