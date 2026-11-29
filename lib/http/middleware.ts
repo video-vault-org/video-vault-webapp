@@ -2,6 +2,7 @@ import { onRequestAsyncHookHandler, FastifyRequest } from 'fastify';
 import { AuthService, AuthenticatedSession } from '@/service/AuthService';
 import { User } from '@/domain/User';
 import { HttpError } from './errors';
+import { TransferContext } from './transfers';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -9,6 +10,8 @@ declare module 'fastify' {
     failure: Error | null;
     authSession: AuthenticatedSession | null;
     sessionId: string;
+    transfer: TransferContext | null;
+    transferRevision: number;
   }
 }
 

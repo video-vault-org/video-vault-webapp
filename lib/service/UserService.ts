@@ -1,3 +1,4 @@
+import { withTransferChange } from './transferInvalidation';
 import { randomUUID } from 'node:crypto';
 import { DatabaseAdapter } from '@/db/adapters/DatabaseAdapter';
 import { User } from '@/domain/User';
@@ -34,9 +35,11 @@ class UserService {
    * @throws If marking the comments or deleting the user fails.
    */
   public async deleteUser({ userId }: { userId: string }): Promise<void> {
-    await this.db.markCommentsAsDeletedByUserId({ userId });
-    await this.db.changeSessionVersionByUserId({ userId, version: randomUUID() });
-    await this.db.deleteUserByUserId({ userId });
+    await withTransferChange(this.db, { userId }, async () => {
+      await this.db.markCommentsAsDeletedByUserId({ userId });
+      await this.db.changeSessionVersionByUserId({ userId, version: randomUUID() });
+      await this.db.deleteUserByUserId({ userId });
+    });
   }
 
   /**
@@ -58,7 +61,9 @@ class UserService {
    * @throws If hashing fails, another user has the username or the database update fails.
    */
   public async changeUsersUsername({ userId, username, loginHash }: { userId: string; username: string; loginHash: string }): Promise<void> {
-    await this.db.changeUsersUsernameByUserId({ userId, username, loginHash: await hashPassword(loginHash) });
+    await withTransferChange(this.db, { userId }, async () => {
+      await this.db.changeUsersUsernameByUserId({ userId, username, loginHash: await hashPassword(loginHash) });
+    });
   }
 
   /**
@@ -71,7 +76,9 @@ class UserService {
    * @throws If the database update fails.
    */
   public async changeUsersPassword({ userId, loginHash, passwordKeySalt, userKey }: { userId: string; loginHash: string; passwordKeySalt: string; userKey: string }): Promise<void> {
-    await this.db.changeUsersPasswordByUserId({ userId, loginHash: await hashPassword(loginHash), passwordKeySalt, userKey });
+    await withTransferChange(this.db, { userId }, async () => {
+      await this.db.changeUsersPasswordByUserId({ userId, loginHash: await hashPassword(loginHash), passwordKeySalt, userKey });
+    });
   }
 
   /**
@@ -102,7 +109,9 @@ class UserService {
    * @throws If the database update fails.
    */
   public async changeUsersEditorRole({ userId, editor }: { userId: string; editor: boolean }): Promise<void> {
-    await this.db.changeUsersEditorRoleByUserId({ userId, editor });
+    await withTransferChange(this.db, { userId }, async () => {
+      await this.db.changeUsersEditorRoleByUserId({ userId, editor });
+    });
   }
 
   /**

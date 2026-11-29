@@ -1,19 +1,19 @@
-import { encryptChunks } from './crypto';
+import { encryptChunks, STRIDE } from './crypto';
 import type { Keys } from './types';
 
 /** Bounded transport packets; transport boundaries do not change the authenticated encryption chunks. */
-const encryptionPackets = async function* (
-  file: Blob,
-  kind: 'video' | 'thumbnail',
-  identity: string,
-  key: Keys['encryption'],
-  partBytes: number
-): AsyncGenerator<Uint8Array<ArrayBuffer>> {
-  if (!Number.isSafeInteger(partBytes) || partBytes < 1 || partBytes > 4 * 1024 ** 2)
-    throw new RangeError('Invalid packet size');
+const encryptionPackets = async function* (file: Blob, kind: 'video' | 'thumbnail', identity: string, key: Keys['encryption'], partBytes: number): AsyncGenerator<Uint8Array<ArrayBuffer>> {
+  if (!Number.isSafeInteger(partBytes) || partBytes < 1 || partBytes > 4 * 1024 ** 2) throw new RangeError('Invalid packet size');
   let packet = new Uint8Array(partBytes),
     used = 0;
   for await (const chunk of encryptChunks(file, kind, identity, { encryption: key })) {
+    // Keep IV+ciphertext+tag together whenever the negotiated packet can hold a full chunk.
+    // The first packet additionally contains the 40-byte wrapped key; the final chunk may be shorter.
+    if (partBytes >= STRIDE && used && used + chunk.length > partBytes) {
+      yield packet.slice(0, used);
+      packet = new Uint8Array(partBytes);
+      used = 0;
+    }
     let offset = 0;
     while (offset < chunk.length) {
       const count = Math.min(partBytes - used, chunk.length - offset);
@@ -31,11 +31,7 @@ const encryptionPackets = async function* (
 };
 
 /** One packet can be uploading while the generator prepares the next. No unbounded request queue. */
-const pumpEncryption = async function (
-  packets: AsyncIterable<Uint8Array<ArrayBuffer>>,
-  send: (packet: Uint8Array<ArrayBuffer>, offset: number) => Promise<void>,
-  progress: (bytes: number) => void
-): Promise<void> {
+const pumpEncryption = async function (packets: AsyncIterable<Uint8Array<ArrayBuffer>>, send: (packet: Uint8Array<ArrayBuffer>, offset: number) => Promise<void>, progress: (bytes: number) => void): Promise<void> {
   let pending: Promise<void> = Promise.resolve(),
     offset = 0;
   try {

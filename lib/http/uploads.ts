@@ -18,7 +18,7 @@ interface UploadSession {
   complete: boolean;
 }
 
-const UPLOAD_PART_BYTES = 4 * 1024 ** 2;
+const UPLOAD_PART_BYTES = Math.floor((4 * 1024 ** 2) / (34 * 1024 + 28)) * (34 * 1024 + 28);
 
 /** Stages bounded video and thumbnail uploads and prevents concurrent submits for the same video. */
 class UploadStore {

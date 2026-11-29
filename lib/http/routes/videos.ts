@@ -6,6 +6,7 @@ import { Video } from '@/domain/Video';
 import { authorization } from '../middleware';
 import { HttpError } from '../errors';
 import { parseByteRange } from '../byteRange';
+import { TransferStore } from '../transfers';
 import { UploadStore, UPLOAD_PART_BYTES } from '../uploads';
 import { Type, object, id, text, video, videoRecord, videoChange, sinceDate, metadata, errorResponses, noContent, videoInput, date } from '../validation';
 
@@ -15,7 +16,7 @@ const publicVideo = function (item: Video) {
 };
 
 /** Registers video routes, including authenticated binary downloads and editor-only mutations. */
-const videoRoutes = function (app: FastifyInstance, videos: VideoService, auth: AuthService, uploads: UploadStore): void {
+const videoRoutes = function (app: FastifyInstance, videos: VideoService, auth: AuthService, uploads: UploadStore, transfers: TransferStore): void {
   const router = app.withTypeProvider<TypeBoxTypeProvider>();
   const editor = authorization(auth, ['editor']);
   const params = object({ videoId: id });
@@ -54,11 +55,17 @@ const videoRoutes = function (app: FastifyInstance, videos: VideoService, auth: 
       const existing = await videos.findVideo(request.params);
       if (existing?.deleted) throw new HttpError(409, 'Video ID belongs to a deleted video');
       const uploadId = await uploads.start(request.params.videoId, request.body.files, { allowPartial: existing !== null });
+      try {
+        transfers.create({ id: uploadId, session: request.authSession!, sessionId: request.sessionId, videoId: request.params.videoId, kind: 'upload', revision: request.transferRevision });
+      } catch (error) {
+        await uploads.cancel(request.params.videoId, uploadId);
+        throw error;
+      }
       return reply.code(201).send({ uploadId, maxPartBytes: UPLOAD_PART_BYTES });
     }
   );
 
-  /** PUT /api/video/upload/:videoId/:uploadId/:kind?offset=N — Editors only. Stores at most 4 MiB of encrypted bytes; matching retries are idempotent. */
+  /** PUT /api/video/upload/:videoId/:uploadId/:kind?offset=N — Editors only. Stores at most 120 complete encrypted chunks (below 4 MiB); matching retries are idempotent. X-Video-Transfer reuses the session-bound start authorization. */
   router.put(
     '/upload/:videoId/:uploadId/:kind',
     {
@@ -80,7 +87,7 @@ const videoRoutes = function (app: FastifyInstance, videos: VideoService, auth: 
   /** POST /api/video/upload/:videoId/:uploadId/complete — Editors only. Publishes complete files for a later new-video or replacement submit. */
   router.post('/upload/:videoId/:uploadId/complete', { onRequest: editor, schema: { params: sessionParams, response: noContent } }, async (request, reply) => {
     const { videoId, uploadId } = request.params;
-    if ((await videos.findVideo({ videoId }))?.deleted) throw new HttpError(409, 'Video ID belongs to a deleted video');
+    if (!request.transfer && (await videos.findVideo({ videoId }))?.deleted) throw new HttpError(409, 'Video ID belongs to a deleted video');
     await uploads.complete(videoId, uploadId);
     return reply.code(204).send(null);
   });
@@ -88,6 +95,7 @@ const videoRoutes = function (app: FastifyInstance, videos: VideoService, auth: 
   /** DELETE /api/video/upload/:videoId/:uploadId — Editors only. Removes partial upload data/session metadata, preserving completed staging files. */
   router.delete('/upload/:videoId/:uploadId', { onRequest: editor, schema: { params: sessionParams, response: noContent } }, async (request, reply) => {
     await uploads.cancel(request.params.videoId, request.params.uploadId);
+    transfers.delete(request.params.uploadId);
     return reply.code(204).send(null);
   });
 
@@ -158,12 +166,13 @@ const videoRoutes = function (app: FastifyInstance, videos: VideoService, auth: 
     return reply.code(204).send(null);
   });
 
-  /** HEAD /api/video/file/:videoId — Any authenticated user. Encrypted size for authenticated chunk-range playback. */
+  /** HEAD /api/video/file/:videoId — Any authenticated user. Encrypted size and X-Video-Transfer authorization for chunk-range playback. The context expires with the session. */
   router.head('/file/:videoId', { config: { swagger: { exposeHeadRoute: true } }, schema: { params, response: { 200: Type.Null(), ...errorResponses } } }, async (request, reply) => {
     await requireVideo(request.params.videoId);
     const size = await videos.videoFileSize(request.params);
     if (size === null) throw new HttpError(404, 'Video file not found');
-    return reply.header('Content-Length', size).header('Accept-Ranges', 'bytes').type('application/octet-stream').send(null);
+    const transferId = transfers.create({ session: request.authSession!, sessionId: request.sessionId, videoId: request.params.videoId, kind: 'download', size, revision: request.transferRevision });
+    return reply.header('X-Video-Transfer', transferId).header('Content-Length', size).header('Accept-Ranges', 'bytes').type('application/octet-stream').send(null);
   });
 
   /** GET /api/video/all — Editors only. Returns all video metadata. */
@@ -172,7 +181,7 @@ const videoRoutes = function (app: FastifyInstance, videos: VideoService, auth: 
   /** GET /api/video/find/:videoId — Editors only. Returns video metadata or 404. */
   router.get('/find/:videoId', { onRequest: editor, schema: { params, response: { 200: video, ...errorResponses } } }, async (request) => publicVideo(await requireVideo(request.params.videoId)));
 
-  /** GET /api/video/file/:videoId?from=&to= — Any authenticated user. Encrypted bytes with inclusive query bounds or one HTTP Range header (206). */
+  /** GET /api/video/file/:videoId?from=&to= — Any authenticated user. Encrypted bytes with inclusive query bounds or one HTTP Range header (206). X-Video-Transfer from HEAD avoids repeated database reads and remains bound to the session cookie. */
   router.get(
     '/file/:videoId',
     {
@@ -187,10 +196,10 @@ const videoRoutes = function (app: FastifyInstance, videos: VideoService, auth: 
       const { videoId } = request.params;
       let { from, to } = request.query;
       if (from !== undefined && to !== undefined && from > to) throw new HttpError(416, 'Invalid byte range');
-      await requireVideo(videoId);
+      if (!request.transfer) await requireVideo(videoId);
       if (request.headers.range !== undefined) {
         if (from !== undefined || to !== undefined) throw new HttpError(400, 'Use Range or query bounds, not both');
-        const size = await videos.videoFileSize({ videoId });
+        const size = request.transfer?.size ?? (await videos.videoFileSize({ videoId }));
         if (size === null) throw new HttpError(404, 'Video file not found');
         try {
           [from, to] = parseByteRange(request.headers.range, size);

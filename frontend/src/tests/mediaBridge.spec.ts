@@ -53,7 +53,7 @@ beforeEach(() => {
       }
     }
   );
-  vi.mocked(openMedia).mockResolvedValue({ size: 100, mime: 'video/mp4', read: vi.fn() });
+  vi.mocked(openMedia).mockResolvedValue({ size: 100, mime: 'video/mp4', read: vi.fn(), cancel: vi.fn(), dispose: vi.fn() });
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 

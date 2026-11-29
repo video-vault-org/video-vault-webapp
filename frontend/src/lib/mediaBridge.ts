@@ -5,6 +5,11 @@ const media = new Map<string, Awaited<ReturnType<typeof openMedia>> & { title: s
 
 const installMediaBridge = function () {
   const handler = async (event: MessageEvent) => {
+    if (event.data?.type === 'vault:cancel') {
+      const id = new URL(event.data.url).pathname.split('/')[2];
+      media.get(id)?.cancel(event.data.streamId);
+      return;
+    }
     if (event.data?.type !== 'vault:range' || !event.ports[0]) return;
     const port = event.ports[0];
     try {
@@ -15,7 +20,7 @@ const installMediaBridge = function () {
         port.postMessage({ size: item.size, mime: item.mime, title: item.title });
         return;
       }
-      const data = await item.read(event.data.from, event.data.to);
+      const data = await item.read(event.data.from, event.data.to, event.data.streamId, event.data.end);
       port.postMessage({ data }, [data.buffer]);
     } catch {
       port.postMessage({ error: true });
@@ -26,7 +31,7 @@ const installMediaBridge = function () {
 
   return () => {
     navigator.serviceWorker?.removeEventListener('message', handler);
-    media.clear();
+    clearMedia();
   };
 };
 
@@ -101,7 +106,13 @@ const mediaUrl = async function (video: PlainVideo, keys: Keys) {
     stage = 'file-open';
     const id = crypto.randomUUID();
     media.set(id, { ...(await openMedia(video, keys)), title: video.plainTitle });
-    return { url: `/__media/${id}/${video.videoId}/${owner}`, dispose: () => media.delete(id) };
+    return {
+      url: `/__media/${id}/${video.videoId}/${owner}`,
+      dispose: () => {
+        media.get(id)?.dispose();
+        media.delete(id);
+      }
+    };
   } catch (error) {
     // Do not log video metadata, credentials, keys or message payloads.
     console.error('Video preparation failed', {
@@ -115,6 +126,7 @@ const mediaUrl = async function (video: PlainVideo, keys: Keys) {
 };
 
 const clearMedia = function () {
+  for (const item of media.values()) item.dispose();
   media.clear();
 };
 

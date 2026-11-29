@@ -15,6 +15,7 @@ import { sessionSecurity } from './sessions';
 import { authentication } from './middleware';
 import { handleErrors, HttpError } from './errors';
 import { UploadStore } from './uploads';
+import { TransferStore } from './transfers';
 import { userRoutes } from './routes/users';
 import { videoRoutes } from './routes/videos';
 import { commentRoutes } from './routes/comments';
@@ -42,6 +43,8 @@ const createHttpServer = function ({
   app.decorateRequest('failure', null);
   app.decorateRequest('authSession', null);
   app.decorateRequest('sessionId', '');
+  app.decorateRequest('transfer', null);
+  app.decorateRequest('transferRevision', 0);
 
   app.setErrorHandler(handleErrors);
 
@@ -96,6 +99,14 @@ const createApp = function (
   const meta = metaConfigSchema.parse(metaConfig);
   const app = instance ?? createHttpServer({ logger });
   const uploads = new UploadStore({ directory: temporaryDirectory, maxVideoBytes, maxThumbnailBytes });
+  const transfers = new TransferStore();
+  const unsubscribeTransfers = auth.watchTransfers((scope, starting) => transfers.invalidate(scope, starting));
+
+  app.addHook('onClose', async () => {
+    unsubscribeTransfers?.();
+    transfers.close();
+  });
+
   const cookies = sessionSecurity(auth, insecureLocalCookies);
   const authenticate = authentication(auth, cookies);
   registerDocumentation(app, { title, maxVideoBytes, maxThumbnailBytes, sessionCookieName: cookies.cookieName });
@@ -104,7 +115,21 @@ const createApp = function (
     const path = request.routeOptions.url ?? request.url.split('?')[0];
     if (path === '/session' || path === '/login' || path.startsWith('/login/') || path === '/api' || path.startsWith('/api/')) reply.header('Cache-Control', 'no-store');
     if (path === '/api' || path.startsWith('/api/')) {
-      await authenticate.call(app, request, reply);
+      request.transferRevision = transfers.revision;
+      const transferId = request.headers['x-video-transfer'];
+      const params = request.params as { videoId?: string; uploadId?: string };
+      const download = request.method === 'GET' && path === '/api/video/file/:videoId';
+      const upload =
+        (request.method === 'PUT' && path === '/api/video/upload/:videoId/:uploadId/:kind') ||
+        (request.method === 'POST' && path === '/api/video/upload/:videoId/:uploadId/complete') ||
+        (request.method === 'DELETE' && path === '/api/video/upload/:videoId/:uploadId');
+      if (transferId !== undefined) {
+        if (typeof transferId !== 'string' || (!download && !upload) || !params.videoId || (upload && transferId !== params.uploadId)) throw new HttpError(403, 'Invalid transfer scope');
+        request.sessionId = cookies.credential(request);
+        request.transfer = transfers.get(transferId, request.sessionId, params.videoId, download ? 'download' : 'upload');
+        request.authSession = request.transfer.session;
+        request.user = request.authSession.user;
+      } else await authenticate.call(app, request, reply);
       if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method)) cookies.verify(request, request.authSession);
     }
     if (path === '/login' && request.method === 'POST') {
@@ -113,7 +138,17 @@ const createApp = function (
     }
   });
 
+  // A request may wait for its body after onRequest. Recheck revocation/expiry before accepting a packet.
+  const validateTransfer = function (request: FastifyRequest): void {
+    if (!request.transfer) return;
+    const params = request.params as { videoId: string };
+    transfers.get(String(request.headers['x-video-transfer']), request.sessionId, params.videoId, request.transfer.kind);
+  };
+
+  app.addHook('preHandler', async (request) => validateTransfer(request));
+
   app.addHook('onSend', async (request, reply, payload) => {
+    if (request.method === 'GET' && reply.statusCode < 400) validateTransfer(request);
     const path = request.routeOptions.url;
     const target = (request.params as { userId?: string })?.userId;
     const deletion = request.method === 'DELETE' && (path === '/api/user/delete' || path === '/api/user/delete/:userId');
@@ -180,7 +215,7 @@ const createApp = function (
 
   app.register(async (router) => userRoutes(router, users, auth), { prefix: '/api/user' });
 
-  app.register(async (router) => videoRoutes(router, videos, auth, uploads), { prefix: '/api/video' });
+  app.register(async (router) => videoRoutes(router, videos, auth, uploads, transfers), { prefix: '/api/video' });
 
   app.register(async (router) => commentRoutes(router, comments, videos, auth), { prefix: '/api' });
 

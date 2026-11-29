@@ -175,7 +175,11 @@ test('analyzes local MP4, encrypts upload, changes metadata/files and deletes th
   await dialog.getByRole('button', { name: 'Speichern', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Browser upload', exact: true })).toBeVisible({ timeout: 30000 });
   expect(videoPackets).toHaveLength(3);
-  expect(videoPackets.map((packet) => packet.offset)).toEqual([0, 4 * 1024 ** 2, 8 * 1024 ** 2]);
+  const stride = 34 * 1024 + 28;
+  const firstPacket = 40 + 119 * stride;
+  expect(videoPackets.map((packet) => packet.offset)).toEqual([0, firstPacket, firstPacket + 120 * stride]);
+  expect((videoPackets[0].size - 40) % stride).toBe(0);
+  expect(videoPackets[1].size % stride).toBe(0);
   expect(videoPackets.every((packet) => packet.size <= 4 * 1024 ** 2)).toBe(true);
   await page.getByRole('combobox', { name: 'Kategorie' }).selectOption('Travel');
   await expect(page.locator('.video-card')).toHaveCount(1);

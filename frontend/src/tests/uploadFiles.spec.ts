@@ -88,6 +88,9 @@ test('preflights before worker creation and counts server acknowledgements rathe
   expect(progress).toHaveBeenLastCalledWith({ encrypted: 1, uploaded: 1 });
   expect(fetch).toHaveBeenCalledWith(`${session}/complete`, expect.objectContaining({ method: 'POST' }));
   expect(fetch).toHaveBeenCalledWith(session, expect.objectContaining({ method: 'DELETE' }));
+  for (const [path, init] of vi.mocked(fetch).mock.calls) {
+    if (String(path).startsWith(session)) expect(new Headers(init?.headers).get('X-Video-Transfer')).toBe(uploadId);
+  }
   expect(workers[0].terminate).toHaveBeenCalledOnce();
   expect(workers[0].postMessage).toHaveBeenLastCalledWith({ type: 'ack', offset: encryptedFileSize(5) });
 });

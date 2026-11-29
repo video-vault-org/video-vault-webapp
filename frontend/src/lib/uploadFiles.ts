@@ -124,7 +124,7 @@ const uploadFiles = async function ({ videoId, files, key, signal, onProgress }:
                     const response = await request(`${session}/${kind}?offset=${offset}`, {
                       method: 'PUT',
                       signal: packetController.signal,
-                      headers: { 'Content-Type': 'application/octet-stream' },
+                      headers: { 'Content-Type': 'application/octet-stream', 'X-Video-Transfer': uploadId },
                       body: data
                     });
                     context.responseStatus = response.status;
@@ -173,13 +173,13 @@ const uploadFiles = async function ({ videoId, files, key, signal, onProgress }:
       delete context.kind;
       delete context.packetOffset;
       delete context.responseStatus;
-      await retryUploadRequest(() => request(`${session}/complete`, { method: 'POST', signal }), signal, retrying);
+      await retryUploadRequest(() => request(`${session}/complete`, { method: 'POST', signal, headers: { 'X-Video-Transfer': uploadId } }), signal, retrying);
     } finally {
       // Removes partial data after failure, or only session metadata after successful completion.
       const cleanup = new AbortController();
       const timeout = setTimeout(() => cleanup.abort(), 5000);
       try {
-        await request(session, { method: 'DELETE', signal: cleanup.signal }).catch(() => undefined);
+        await request(session, { method: 'DELETE', signal: cleanup.signal, headers: { 'X-Video-Transfer': uploadId } }).catch(() => undefined);
       } finally {
         clearTimeout(timeout);
       }

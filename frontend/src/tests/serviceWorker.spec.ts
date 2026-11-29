@@ -103,3 +103,49 @@ test('activation removes old app caches while retaining the current cache and un
   expect(remove).toHaveBeenCalledExactlyOnceWith('vault-shell-old');
   expect(claim).toHaveBeenCalledOnce();
 });
+
+const mediaResponse = async function (method = 'GET', size = 10_000_000) {
+  vi.stubGlobal('MessageChannel', class {
+    port1 = { onmessage: null as ((event: { data: unknown }) => void) | null, close: vi.fn() };
+    // noinspection JSUnusedGlobalSymbols used by vitest
+    port2 = { postMessage: (data: unknown) => queueMicrotask(() => this.port1.onmessage?.({ data })) };
+  });
+  const client = {
+    postMessage: vi.fn((message: { type: string; info?: boolean; from: number; to: number }, ports?: { postMessage: (data: unknown) => void }[]) => {
+      if (message.type === 'vault:cancel') return;
+      ports![0].postMessage(message.info ? { size, mime: 'video/mp4', title: 'My video' } : { data: new Uint8Array(message.to - message.from + 1) });
+    })
+  };
+  Object.assign(self, { location: { origin: 'https://vault.test' }, clients: { get: vi.fn().mockResolvedValue(client) } });
+  let response: Promise<Response> | undefined;
+  const handler = handlers.get('fetch') as unknown as (event: { request: Request; clientId: string; respondWith: (promise: Promise<Response>) => void }) => void;
+  handler({ request: new Request('https://vault.test/__media/id/video/owner', { method }), clientId: 'owner', respondWith: (value) => { response = value; } });
+  return { response: await response!, client };
+};
+
+test('virtual HEAD requests never start a download or prefetch', async () => {
+  const { response, client } = await mediaResponse('HEAD');
+  expect(response.status).toBe(200);
+  expect(response.body).toBeNull();
+  expect(client.postMessage).toHaveBeenCalledOnce();
+  expect(client.postMessage.mock.calls[0][0].info).toBe(true);
+});
+
+test('streams approximately 4 MiB in complete chunk groups and releases the stream after its final block', async () => {
+  const { response, client } = await mediaResponse();
+  expect((await response.arrayBuffer()).byteLength).toBe(10_000_000);
+  const ranges = client.postMessage.mock.calls.map(([message]) => message).filter((message) => message.type === 'vault:range' && !message.info);
+  const block = 120 * 34 * 1024;
+  expect(ranges).toEqual([
+    expect.objectContaining({ from: 0, to: block - 1, end: 9_999_999 }),
+    expect.objectContaining({ from: block, to: block * 2 - 1 }),
+    expect.objectContaining({ from: block * 2, to: 9_999_999 })
+  ]);
+  expect(client.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'vault:cancel' }));
+});
+
+test('cancelling native consumption forwards cancellation to the page and stops further blocks', async () => {
+  const { response, client } = await mediaResponse();
+  await response.body!.cancel();
+  expect(client.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'vault:cancel' }));
+});

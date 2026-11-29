@@ -168,7 +168,7 @@ test('reads full ciphertext chunks but returns exactly a cross-boundary plaintex
 
   vi.mocked(request).mockImplementation(async (_path, init) => {
     if (init?.method === 'HEAD')
-      return new Response(null, { headers: { 'Content-Length': String(cipher.length) } });
+      return new Response(null, { headers: { 'Content-Length': String(cipher.length), 'X-Video-Transfer': 'transfer' } });
     const header = new Headers(init?.headers).get('Range')!;
     const [from, to] = range(header, cipher.length);
     return new Response(cipher.slice(from, to + 1), {
@@ -185,4 +185,62 @@ test('reads full ciphertext chunks but returns exactly a cross-boundary plaintex
   );
   cipher[40 + STRIDE + 15] ^= 1;
   await expect(media.read(CHUNK, CHUNK + 1)).rejects.toThrow();
+});
+
+test('fetches only one block ahead before decrypting and reuses that ciphertext for the following read', async () => {
+  const plain = new Uint8Array(CHUNK * 3 + 7).fill(42);
+  const cipher = bytes(await (await encrypt(new Blob([plain]), 'video', 'v.video', keys)).arrayBuffer());
+  vi.mocked(request).mockClear();
+  vi.mocked(request).mockImplementation(async (_path, init) => {
+    if (init?.method === 'HEAD') return new Response(null, { headers: { 'Content-Length': String(cipher.length), 'X-Video-Transfer': 'transfer' } });
+    expect(new Headers(init?.headers).get('X-Video-Transfer')).toBe('transfer');
+    const [from, to] = range(new Headers(init?.headers).get('Range'), cipher.length);
+    return new Response(cipher.slice(from, to + 1), { status: 206, headers: { 'Content-Range': `bytes ${from}-${to}/${cipher.length}` } });
+  });
+  const media = await openMedia({ videoId: 'v', videoMimeType: 'video/mp4' } as Video, keys);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const original = crypto.subtle.decrypt.bind(crypto.subtle);
+  const decryption = vi.spyOn(crypto.subtle, 'decrypt').mockImplementationOnce(async (...args) => {
+    await gate;
+    return original(...args);
+  });
+  try {
+    const first = media.read(0, CHUNK - 1, 'stream', plain.length - 1);
+    await vi.waitFor(() => expect(decryption).toHaveBeenCalledOnce());
+    const requested = vi.mocked(request).mock.calls.map(([, init]) => new Headers(init?.headers).get('Range'));
+    expect(requested).toEqual([null, 'bytes=0-39', `bytes=40-${40 + STRIDE - 1}`, `bytes=${40 + STRIDE}-${cipher.length - 1}`]);
+    release();
+    expect(await first).toEqual(plain.slice(0, CHUNK));
+    expect(await media.read(CHUNK, plain.length - 1, 'stream', plain.length - 1)).toEqual(plain.slice(CHUNK));
+    expect(request).toHaveBeenCalledTimes(4);
+  } finally {
+    release();
+    media.dispose();
+    decryption.mockRestore();
+  }
+});
+
+test('cancelling a stream aborts an outstanding prefetch without affecting another stream', async () => {
+  const plain = new Uint8Array(CHUNK * 3).fill(7);
+  const cipher = bytes(await (await encrypt(new Blob([plain]), 'video', 'v.video', keys)).arrayBuffer());
+  let prefetchedSignal: AbortSignal | undefined;
+  vi.mocked(request).mockImplementation(async (_path, init) => {
+    if (init?.method === 'HEAD') return new Response(null, { headers: { 'Content-Length': String(cipher.length), 'X-Video-Transfer': 'transfer' } });
+    const [from, to] = range(new Headers(init?.headers).get('Range'), cipher.length);
+    if (from === 40 + STRIDE) {
+      prefetchedSignal = init?.signal as AbortSignal;
+      return new Promise<Response>((_resolve, reject) => {
+        prefetchedSignal!.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+      });
+    }
+    return new Response(cipher.slice(from, to + 1), { status: 206, headers: { 'Content-Range': `bytes ${from}-${to}/${cipher.length}` } });
+  });
+  const media = await openMedia({ videoId: 'v', videoMimeType: 'video/mp4' } as Video, keys);
+  expect(await media.read(0, CHUNK - 1, 'first', plain.length - 1)).toEqual(plain.slice(0, CHUNK));
+  expect(prefetchedSignal?.aborted).toBe(false);
+  media.cancel('first');
+  expect(prefetchedSignal?.aborted).toBe(true);
+  expect(await media.read(0, CHUNK - 1, 'second')).toEqual(plain.slice(0, CHUNK));
+  media.dispose();
 });

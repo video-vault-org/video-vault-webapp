@@ -88,3 +88,18 @@ test('distinguishes Web Crypto failures from source-file read errors and preserv
   const packets = encryptionPackets(new Blob(['video']), 'video', 'v.video', keys.encryption, 8192);
   await expect(packets.next()).rejects.toMatchObject({ phase: 'encryption', cause });
 });
+
+test('approximately 4 MiB packets preserve complete encrypted chunk boundaries after the wrapped key', async () => {
+  const keys = await createKeys();
+  const stride = CHUNK + 28;
+  const limit = 120 * stride;
+  const original = new Uint8Array(CHUNK * 242 + 7).fill(42);
+  const packets: Uint8Array<ArrayBuffer>[] = [];
+  for await (const packet of encryptionPackets(new Blob([original]), 'video', 'v.video', keys.encryption, limit)) packets.push(packet);
+  expect(packets[0].byteLength).toBe(40 + 119 * stride);
+  expect(packets[1].byteLength).toBe(120 * stride);
+  expect(packets.every((packet) => packet.length <= limit)).toBe(true);
+  expect((packets[0].length - 40) % stride).toBe(0);
+  const restored = await decrypt(new Blob(packets), 'video', 'v.video', keys);
+  expect(Buffer.from(await restored.arrayBuffer()).equals(Buffer.from(original))).toBe(true);
+}, 15000);

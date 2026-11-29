@@ -1,3 +1,4 @@
+import { withTransferChange } from './transferInvalidation';
 import { StorageWrapper } from '@/storage/StorageWrapper';
 import { DatabaseAdapter } from '@/db/adapters/DatabaseAdapter';
 import { Video } from '@/domain/Video';
@@ -51,9 +52,11 @@ class VideoService {
    * @throws If a database or storage deletion fails.
    */
   public async deleteVideo({ videoId, lastModified }: { videoId: string; lastModified: Date }): Promise<void> {
-    await this.db.deleteVideoByVideoId({ videoId, lastModified });
-    await this.db.deleteCommentsByVideoId({ videoId });
-    await this.storage.deleteFiles({ videoId });
+    await withTransferChange(this.db, { videoId }, async () => {
+      await this.db.deleteVideoByVideoId({ videoId, lastModified });
+      await this.db.deleteCommentsByVideoId({ videoId });
+      await this.storage.deleteFiles({ videoId });
+    });
   }
 
   /**
@@ -100,15 +103,17 @@ class VideoService {
    * @throws If no MIME type is supplied, a staged file is missing, copying fails or the database update fails.
    */
   public async changeVideosFiles({ videoId, videoMimeType, thumbnailMimeType, lastModified, hmac }: { videoId: string; videoMimeType?: string; thumbnailMimeType?: string; lastModified: Date; hmac: string }): Promise<void> {
-    const files: ('video' | 'thumbnail')[] = [];
-    if (videoMimeType !== undefined) files.push('video');
-    if (thumbnailMimeType !== undefined) files.push('thumbnail');
-    if (files.length === 0) throw new RangeError('At least one file MIME type is required');
-    if (videoMimeType !== undefined) await this.storage.saveVideoFile({ videoId });
-    if (thumbnailMimeType !== undefined) await this.storage.saveThumbnailFile({ videoId });
-    await this.db.changeVideosMimetypesByVideoId({ videoId, videoMimeType, thumbnailMimeType, lastModified, hmac });
-    await this.storage.deleteTemporaryFiles({ videoId, files }).catch((error: unknown) => {
-      this.logger.warn({ err: error instanceof Error ? error : new Error('Unknown temporary file cleanup error'), videoId }, 'Temporary video files could not be deleted');
+    await withTransferChange(this.db, { videoId }, async () => {
+      const files: ('video' | 'thumbnail')[] = [];
+      if (videoMimeType !== undefined) files.push('video');
+      if (thumbnailMimeType !== undefined) files.push('thumbnail');
+      if (files.length === 0) throw new RangeError('At least one file MIME type is required');
+      if (videoMimeType !== undefined) await this.storage.saveVideoFile({ videoId });
+      if (thumbnailMimeType !== undefined) await this.storage.saveThumbnailFile({ videoId });
+      await this.db.changeVideosMimetypesByVideoId({ videoId, videoMimeType, thumbnailMimeType, lastModified, hmac });
+      await this.storage.deleteTemporaryFiles({ videoId, files }).catch((error: unknown) => {
+        this.logger.warn({ err: error instanceof Error ? error : new Error('Unknown temporary file cleanup error'), videoId }, 'Temporary video files could not be deleted');
+      });
     });
   }
 

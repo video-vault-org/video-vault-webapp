@@ -1,6 +1,7 @@
 /// <reference lib="webworker" />
 import { range } from './lib/byteRange';
 import { mediaHeaders } from './lib/mediaSecurity';
+import { transferEnd } from './lib/transferSizing';
 
 const sw = self as unknown as ServiceWorkerGlobalScope,
   cacheName = `vault-shell-${__BUILD_ID__}-__VIDEOVAULT_IMAGES_VERSION__`;
@@ -66,33 +67,43 @@ const media = async function (event: FetchEvent): Promise<Response> {
     }
     const ranged = event.request.headers.has('Range'),
       download = new URL(url).searchParams.has('download');
+    const streamId = crypto.randomUUID();
+    const cancel = function () {
+      client.postMessage({ type: 'vault:cancel', url, streamId });
+    };
     let offset = start,
       cancelled = false;
-    const stream = new ReadableStream(
-      {
-        async pull(controller) {
-          if (cancelled) return;
-          try {
-            if (offset > end) {
-              controller.close();
-              return;
-            }
-            const to = Math.min(end, offset + 1024 * 1024 - 1),
-              result = await ask(client, { url, from: offset, to });
-            if (cancelled) return;
-            controller.enqueue(result.data);
-            offset = to + 1;
-          } catch (error) {
-            if (!cancelled) controller.error(error);
-          }
-        },
+    const stream =
+      event.request.method === 'HEAD'
+        ? null
+        : new ReadableStream(
+            {
+              async pull(controller) {
+                if (cancelled) return;
+                try {
+                  if (offset > end) {
+                    cancel();
+                    controller.close();
+                    return;
+                  }
+                  const to = transferEnd(offset, end),
+                    result = await ask(client, { url, from: offset, to, streamId, end });
+                  if (cancelled) return;
+                  controller.enqueue(result.data);
+                  offset = to + 1;
+                } catch (error) {
+                  cancel();
+                  if (!cancelled) controller.error(error);
+                }
+              },
 
-        cancel() {
-          cancelled = true;
-        }
-      },
-      { highWaterMark: 1 }
-    );
+              cancel() {
+                cancelled = true;
+                cancel();
+              }
+            },
+            { highWaterMark: 1 }
+          );
     return new Response(event.request.method === 'HEAD' ? null : stream, {
       status: ranged ? 206 : 200,
       headers: {

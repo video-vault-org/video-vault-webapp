@@ -2,6 +2,7 @@ import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { DatabaseAdapter } from '@/db/adapters/DatabaseAdapter';
 import { User } from '@/domain/User';
 import { hashPassword, verifyPassword } from '@/util/password';
+import { watchTransfers, withTransferChange, TransferListener } from './transferInvalidation';
 
 interface AuthenticatedSession {
   user: User;
@@ -94,12 +95,17 @@ class AuthService {
 
   /** Revokes only this browser credential. Idempotent, including unknown credentials. */
   public async logout({ sessionId }: { sessionId: string }): Promise<void> {
-    await this.db.deleteSessionById({ sessionId: this.digest(sessionId) });
+    await withTransferChange(this.db, { sessionId }, () => this.db.deleteSessionById({ sessionId: this.digest(sessionId) }));
   }
 
   /** Atomically invalidates all previously issued sessions for this user, including this browser. */
   public async logoutEverywhere({ userId }: { userId: string }): Promise<void> {
-    await this.db.changeSessionVersionByUserId({ userId, version: randomUUID() });
+    await withTransferChange(this.db, { userId }, () => this.db.changeSessionVersionByUserId({ userId, version: randomUUID() }));
+  }
+
+  /** Observes transfer revocations from all services sharing this database; unsubscribe on server shutdown. */
+  public watchTransfers(listener: TransferListener): () => void {
+    return watchTransfers(this.db, listener);
   }
 
   /** Derives a separate CSRF token; it cannot be used as a session credential. Also used for pre-login challenges. */

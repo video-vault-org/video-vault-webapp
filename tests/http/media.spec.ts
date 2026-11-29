@@ -25,6 +25,7 @@ describe('authenticated media range and offline catalog endpoints', () => {
     await storage.save(join(directory, 'seed'), 'v1.video');
     await db.postVideo({ deleted: false, videoId: 'v1', title: 'encrypted', description: 'encrypted', meta: {}, recorded: new Date(0), lastModified: new Date(1), hmac: 'hmac', videoMimeType: 'video/mp4', thumbnailMimeType: 'image/png' });
     const auth = {
+      watchTransfers: jest.fn().mockReturnValue(jest.fn()),
       findSession: jest.fn(async ({ sessionId }: { sessionId: string }) =>
         ['reader', 'editor'].includes(sessionId) ? { user: { userId: sessionId, admin: false, editor: sessionId === 'editor', moderator: false }, expiresAt: Date.now() + 3600_000, csrfToken: 'c'.repeat(43) } : null
       ),
