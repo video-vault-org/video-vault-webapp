@@ -187,6 +187,42 @@ test('reads full ciphertext chunks but returns exactly a cross-boundary plaintex
   await expect(media.read(CHUNK, CHUNK + 1)).rejects.toMatchObject({ phase: 'decryption', reason: 'decryption' });
 });
 
+test('renews download authorization through HEAD and uses the new context for subsequent ranges', async () => {
+  const plain = new Uint8Array(CHUNK).fill(42);
+  const cipher = bytes(await (await encrypt(new Blob([plain]), 'video', 'v.video', keys)).arrayBuffer());
+  let context = 'initial';
+  vi.mocked(request).mockClear();
+  vi.mocked(request).mockImplementation(async (_path, init) => {
+    if (init?.method === 'HEAD') return new Response(null, { headers: { 'Content-Length': String(cipher.length), 'X-Video-Transfer': context } });
+    expect(new Headers(init?.headers).get('X-Video-Transfer')).toBe(context);
+    const [from, to] = range(new Headers(init?.headers).get('Range'), cipher.length);
+    return new Response(cipher.slice(from, to + 1), { status: 206, headers: { 'Content-Range': `bytes ${from}-${to}/${cipher.length}` } });
+  });
+  const media = await openMedia({ videoId: 'v', videoMimeType: 'video/mp4' } as Video, keys);
+  context = 'renewed';
+  await media.renewTransfer();
+  expect(await media.read(0, plain.length - 1)).toEqual(plain);
+  const calls = vi.mocked(request).mock.calls;
+  expect(calls.filter(([, init]) => init?.method === 'HEAD')).toHaveLength(2);
+  expect(calls.filter(([, init]) => new Headers(init?.headers).get('Range') === 'bytes=0-39')).toHaveLength(1);
+  const error = Object.assign(new Error('Unauthorized'), { status: 401 });
+  vi.mocked(request).mockRejectedValueOnce(error);
+  await expect(media.renewTransfer()).rejects.toBe(error);
+  media.dispose();
+});
+
+test.each(['missing-context', 'changed-size'])('rejects invalid download start responses (%s)', async (reason) => {
+  const cipher = bytes(await (await encrypt(new Blob([new Uint8Array(CHUNK)]), 'video', 'v.video', keys)).arrayBuffer());
+  vi.mocked(request).mockImplementation(async (_path, init) => {
+    if (init?.method === 'HEAD') return new Response(null, { headers: { 'Content-Length': String(cipher.length), 'X-Video-Transfer': 'initial' } });
+    return new Response(cipher.slice(0, 40), { status: 206, headers: { 'Content-Range': `bytes 0-39/${cipher.length}` } });
+  });
+  const media = await openMedia({ videoId: 'v', videoMimeType: 'video/mp4' } as Video, keys);
+  vi.mocked(request).mockResolvedValueOnce(new Response(null, { headers: { 'Content-Length': String(cipher.length + (reason === 'changed-size' ? 1 : 0)), ...(reason === 'missing-context' ? {} : { 'X-Video-Transfer': 'renewed' }) } }));
+  await expect(media.renewTransfer()).rejects.toThrow('transfer');
+  media.dispose();
+});
+
 test('fetches only one block ahead before decrypting and reuses that ciphertext for the following read', async () => {
   const plain = new Uint8Array(CHUNK * 3 + 7).fill(42);
   const cipher = bytes(await (await encrypt(new Blob([plain]), 'video', 'v.video', keys)).arrayBuffer());

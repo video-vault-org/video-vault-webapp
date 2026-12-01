@@ -1,7 +1,7 @@
 import { beforeEach, expect, test, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { VideoOverlay } from '../components/VideoOverlay';
-import { mediaUrl, type DownloadState } from '../lib/mediaBridge';
+import { mediaUrl, startDownload, type DownloadState } from '../lib/mediaBridge';
 import { LanguageProvider } from '../lib/ui';
 import type { Keys, User } from '../lib/types';
 import { config, video } from './fixtures';
@@ -38,4 +38,16 @@ test.each(['streaming', 'error'] as const)('shows download %s inside the open vi
   expect(within(notice).getByRole(status === 'error' ? 'alert' : 'status')).toHaveTextContent(status === 'error' ? 'Download fehlgeschlagen.' : 'Download: 25%');
   expect(screen.getAllByRole('region', { name: 'Video-Download' })).toEqual([notice]);
   expect(screen.queryByText('Another video')).not.toBeInTheDocument();
+});
+
+test('shows an asynchronous download authorization failure inside the video dialog', async () => {
+  vi.mocked(startDownload).mockRejectedValueOnce(new Error('Unauthorized'));
+  render(
+    <LanguageProvider>
+      <VideoOverlay video={video} config={config} keys={{} as Keys} user={{} as User} close={vi.fn()} edit={vi.fn()} removed={vi.fn()} />
+    </LanguageProvider>
+  );
+  fireEvent.click(await screen.findByRole('link', { name: 'Herunterladen' }));
+  expect(await screen.findByText('Download konnte nicht gestartet werden.')).toBeVisible();
+  expect(startDownload).toHaveBeenCalledWith('/__media/current/v1/owner');
 });

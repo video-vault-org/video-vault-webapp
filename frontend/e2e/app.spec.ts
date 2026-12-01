@@ -69,13 +69,20 @@ test('decrypts only requested full chunks for native video playback and a stream
 
     (v as HTMLVideoElement).play().catch(() => {});
   });
+  const previousExpiry = await page.evaluate(() => JSON.parse(localStorage.getItem('videovault.session')!).expiresAt as number);
+  const authorizationPromise = page.waitForResponse((response) => response.request().method() === 'HEAD' && response.url().includes('/api/video/file/'));
   const downloadPromise = page.waitForEvent('download');
   await page.getByRole('link', { name: 'Herunterladen', exact: true }).click();
+  const authorization = await authorizationPromise;
+  expect(authorization.status()).toBe(200);
+  const renewedExpiry = Number(authorization.headers()['x-session-expires-at']);
+  expect(renewedExpiry).toBeGreaterThan(previousExpiry);
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('videovault.session')!).expiresAt)).toBe(renewedExpiry);
   const download = await downloadPromise;
   expect(download.suggestedFilename()).toBe('Ein Sommer am See.mp4');
   const path = await download.path();
   expect(await readFile(path!)).toEqual(await readFile(resolve('e2e/fixtures/sample.mp4')));
-  expect(ranges).toContain('HEAD');
+  expect(ranges.filter((request) => request === 'HEAD')).toHaveLength(2);
   expect(ranges.some((r) => r === 'bytes=0-39')).toBe(true);
   expect(ranges.some((r) => r.startsWith('bytes=40-'))).toBe(true);
 });

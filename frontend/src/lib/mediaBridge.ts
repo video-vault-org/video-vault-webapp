@@ -152,8 +152,8 @@ const ensureHeartbeat = function () {
   }, 10_000);
 };
 
-/** Starts one native streamed download while its video overlay remains open. */
-const startDownload = function (url: string) {
+/** Renews server authorization before each native streamed download while its video overlay remains open. */
+const startDownload = async function (url: string) {
   const target = new URL(url, location.origin);
   const mediaId = target.pathname.split('/')[2];
   const item = media.get(mediaId);
@@ -166,11 +166,22 @@ const startDownload = function (url: string) {
   frame.title = 'VideoVault';
   const job: DownloadJob = { id, mediaId, title: item.title, received: 0, total: item.size, status: 'starting', frame, worker: item.worker, startedAt: Date.now() };
   downloads.set(id, job);
-  document.body.append(frame);
-  target.searchParams.set('download', id);
-  frame.src = target.href;
-  ensureHeartbeat();
   publish();
+  try {
+    await item.renewTransfer();
+    if (!active(job) || media.get(mediaId) !== item || !item.overlayOpen) return;
+    document.body.append(frame);
+    target.searchParams.set('download', id);
+    frame.src = target.href;
+    job.startedAt = Date.now();
+    ensureHeartbeat();
+  } catch (error) {
+    if (active(job)) {
+      reportDownloadFailure(job, error, 'request', 'network');
+      finishDownload(job, 'error', 'stream');
+    }
+    throw error;
+  }
 };
 
 const installMediaBridge = function () {

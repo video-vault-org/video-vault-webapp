@@ -54,7 +54,7 @@ beforeEach(() => {
       }
     }
   );
-  vi.mocked(openMedia).mockResolvedValue({ size: 100, mime: 'video/mp4', read: vi.fn(), cancel: vi.fn(), dispose: vi.fn() });
+  vi.mocked(openMedia).mockResolvedValue({ size: 100, mime: 'video/mp4', renewTransfer: vi.fn().mockResolvedValue(undefined), read: vi.fn(), cancel: vi.fn(), dispose: vi.fn() });
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 
@@ -143,10 +143,10 @@ const workerMessage = function (data: unknown, ports: unknown[] = []) {
 
 test('closing the overlay cancels its download, releases the reader and rejects subsequent reads', async () => {
   const cleanup = installMediaBridge();
-  const reader = { size: 100, mime: 'video/mp4', read: vi.fn(async () => new Uint8Array(100)), cancel: vi.fn(), dispose: vi.fn() };
+  const reader = { size: 100, mime: 'video/mp4', renewTransfer: vi.fn().mockResolvedValue(undefined), read: vi.fn(async () => new Uint8Array(100)), cancel: vi.fn(), dispose: vi.fn() };
   vi.mocked(openMedia).mockResolvedValueOnce(reader);
   const view = await mediaUrl(video, keys);
-  startDownload(view.url);
+  await startDownload(view.url);
   const job = downloadSnapshot()[0];
   const port = { postMessage: vi.fn() };
   await workerMessage({ type: 'vault:range', url: new URL(view.url + '?download=' + job.id, location.origin).href, from: 0, to: 99, end: 99, streamId: 'download-stream' }, [port]);
@@ -169,10 +169,10 @@ test('closing the overlay cancels its download, releases the reader and rejects 
 
 test('opening another video cancels the previous download and disposes its reader', async () => {
   const cleanup = installMediaBridge();
-  const reader = { size: 100, mime: 'video/mp4', read: vi.fn(), cancel: vi.fn(), dispose: vi.fn() };
+  const reader = { size: 100, mime: 'video/mp4', renewTransfer: vi.fn().mockResolvedValue(undefined), read: vi.fn(), cancel: vi.fn(), dispose: vi.fn() };
   vi.mocked(openMedia).mockResolvedValueOnce(reader);
   const first = await mediaUrl(video, keys);
-  startDownload(first.url);
+  await startDownload(first.url);
   const second = await mediaUrl({ ...video, videoId: 'v2' }, keys);
   expect(downloadSnapshot()[0]).toMatchObject({ status: 'cancelled', reason: 'replaced' });
   expect(reader.dispose).toHaveBeenCalled();
@@ -183,7 +183,7 @@ test('opening another video cancels the previous download and disposes its reade
 test('an incomplete completion message becomes an explicit error', async () => {
   const cleanup = installMediaBridge();
   const view = await mediaUrl(video, keys);
-  startDownload(view.url);
+  await startDownload(view.url);
   const job = downloadSnapshot()[0];
   await workerMessage({ type: 'vault:download', downloadId: job.id, status: 'complete', received: 12, total: 100 });
   expect(downloadSnapshot()[0].status).toBe('error');
@@ -195,7 +195,7 @@ test('heartbeats keep a download alive while its overlay is open without any bac
   vi.useFakeTimers();
   const cleanup = installMediaBridge();
   const view = await mediaUrl(video, keys);
-  startDownload(view.url);
+  await startDownload(view.url);
   const job = downloadSnapshot()[0];
   await workerMessage({ type: 'vault:download', downloadId: job.id, status: 'started', received: 0, total: 100 });
   worker.postMessage.mockImplementation((message: { type: string }) => {
@@ -211,10 +211,10 @@ test('heartbeats keep a download alive while its overlay is open without any bac
 test('a missing worker acknowledgement warns and closing the overlay releases the reader', async () => {
   vi.useFakeTimers();
   const cleanup = installMediaBridge();
-  const reader = { size: 100, mime: 'video/mp4', read: vi.fn(), cancel: vi.fn(), dispose: vi.fn() };
+  const reader = { size: 100, mime: 'video/mp4', renewTransfer: vi.fn().mockResolvedValue(undefined), read: vi.fn(), cancel: vi.fn(), dispose: vi.fn() };
   vi.mocked(openMedia).mockResolvedValueOnce(reader);
   const view = await mediaUrl(video, keys);
-  startDownload(view.url);
+  await startDownload(view.url);
   worker.postMessage.mockImplementation(() => {});
   await vi.advanceTimersByTimeAsync(15_000);
   expect(downloadSnapshot()[0]).toMatchObject({ status: 'error', reason: 'worker-unavailable' });
@@ -229,10 +229,10 @@ test('a missing worker acknowledgement warns and closing the overlay releases th
 
 test('locking releases the reader and clears the plaintext title while preserving an interruption warning', async () => {
   const cleanup = installMediaBridge();
-  const reader = { size: 100, mime: 'video/mp4', read: vi.fn(), cancel: vi.fn(), dispose: vi.fn() };
+  const reader = { size: 100, mime: 'video/mp4', renewTransfer: vi.fn().mockResolvedValue(undefined), read: vi.fn(), cancel: vi.fn(), dispose: vi.fn() };
   vi.mocked(openMedia).mockResolvedValueOnce(reader);
   const view = await mediaUrl(video, keys);
-  startDownload(view.url);
+  await startDownload(view.url);
   clearMedia();
   expect(downloadSnapshot()[0]).toMatchObject({ title: '', mediaId: '', total: 0, received: 0, status: 'error', reason: 'locked' });
   expect(reader.dispose).toHaveBeenCalledOnce();
@@ -242,10 +242,10 @@ test('locking releases the reader and clears the plaintext title while preservin
 
 test('an unexpected worker takeover cancels the download and releases its reader', async () => {
   const cleanup = installMediaBridge();
-  const reader = { size: 100, mime: 'video/mp4', read: vi.fn(), cancel: vi.fn(), dispose: vi.fn() };
+  const reader = { size: 100, mime: 'video/mp4', renewTransfer: vi.fn().mockResolvedValue(undefined), read: vi.fn(), cancel: vi.fn(), dispose: vi.fn() };
   vi.mocked(openMedia).mockResolvedValueOnce(reader);
   const view = await mediaUrl(video, keys);
-  startDownload(view.url);
+  await startDownload(view.url);
   listeners.get('controllerchange')!();
   expect(downloadSnapshot()[0]).toMatchObject({ status: 'error', reason: 'worker-changed' });
   expect(console.error).toHaveBeenCalledExactlyOnceWith('Video download failed', expect.objectContaining({ phase: 'worker', reason: 'worker-changed', receivedBytes: 0, expectedBytes: 100 }));
@@ -257,13 +257,13 @@ test('an unexpected worker takeover cancels the download and releases its reader
 test.each([503, 401])('logs request failures once with HTTP status %s and counters, without private data', async (status) => {
   const cleanup = installMediaBridge();
   const cause = Object.assign(new TypeError('private-key private-password private-title https://secret.invalid'), { status, body: 'private-content' });
-  const reader = { size: 100, mime: 'video/mp4', read: vi.fn(async () => {
+  const reader = { size: 100, mime: 'video/mp4', renewTransfer: vi.fn().mockResolvedValue(undefined), read: vi.fn(async () => {
     if (status === 401) clearMedia();
     throw new DownloadError('request', 'network', cause);
   }), cancel: vi.fn(), dispose: vi.fn() };
   vi.mocked(openMedia).mockResolvedValueOnce(reader);
   const view = await mediaUrl(video, keys);
-  startDownload(view.url);
+  await startDownload(view.url);
   const job = downloadSnapshot()[0];
   await workerMessage({ type: 'vault:download', downloadId: job.id, status: 'progress', received: 25, total: 100 });
   const port = { postMessage: vi.fn() };
@@ -276,11 +276,55 @@ test.each([503, 401])('logs request failures once with HTTP status %s and counte
 
 test('logs a decryption failure with a safe error name instead of its message or stack', async () => {
   const cleanup = installMediaBridge();
-  vi.mocked(openMedia).mockResolvedValueOnce({ size: 100, mime: 'video/mp4', read: vi.fn().mockRejectedValue(new DownloadError('decryption', 'decryption', new DOMException('private plaintext and keys', 'OperationError'))), cancel: vi.fn(), dispose: vi.fn() });
+  vi.mocked(openMedia).mockResolvedValueOnce({ size: 100, mime: 'video/mp4', renewTransfer: vi.fn().mockResolvedValue(undefined), read: vi.fn().mockRejectedValue(new DownloadError('decryption', 'decryption', new DOMException('private plaintext and keys', 'OperationError'))), cancel: vi.fn(), dispose: vi.fn() });
   const view = await mediaUrl(video, keys);
-  startDownload(view.url);
+  await startDownload(view.url);
   const job = downloadSnapshot()[0];
   await workerMessage({ type: 'vault:range', url: new URL(view.url + '?download=' + job.id, location.origin).href, from: 0, to: 99, streamId: 'failed' }, [{ postMessage: vi.fn() }]);
   expect(console.error).toHaveBeenCalledExactlyOnceWith('Video download failed', { phase: 'decryption', reason: 'decryption', errorName: 'OperationError', receivedBytes: 0, expectedBytes: 100 });
   cleanup();
+});
+
+
+test('renews authorization before each download and waits before navigating the download frame', async () => {
+  const cleanup = installMediaBridge();
+  const renewTransfer = vi.fn().mockResolvedValue(undefined);
+  vi.mocked(openMedia).mockResolvedValueOnce({ size: 100, mime: 'video/mp4', renewTransfer, read: vi.fn(), cancel: vi.fn(), dispose: vi.fn() });
+  const view = await mediaUrl(video, keys);
+  let release!: () => void;
+  renewTransfer.mockImplementationOnce(() => new Promise<void>((resolve) => { release = resolve; }));
+  const starting = startDownload(view.url);
+  expect(downloadSnapshot()[0].status).toBe('starting');
+  expect(document.querySelector('iframe')).toBeNull();
+  await expect(startDownload(view.url)).rejects.toThrow('download-unavailable');
+  release();
+  await starting;
+  expect(document.querySelector('iframe')?.src).toContain('download=');
+  await workerMessage({ type: 'vault:download', downloadId: downloadSnapshot()[0].id, status: 'complete', received: 100, total: 100 });
+  await startDownload(view.url);
+  expect(renewTransfer).toHaveBeenCalledTimes(2);
+  cleanup();
+});
+
+test('rejects failed authorization without starting a download and reports a safe diagnostic', async () => {
+  const cause = Object.assign(new Error('private credentials'), { status: 401 });
+  vi.mocked(openMedia).mockResolvedValueOnce({ size: 100, mime: 'video/mp4', renewTransfer: vi.fn().mockRejectedValue(cause), read: vi.fn(), cancel: vi.fn(), dispose: vi.fn() });
+  const view = await mediaUrl(video, keys);
+  await expect(startDownload(view.url)).rejects.toBe(cause);
+  expect(document.querySelector('iframe')).toBeNull();
+  expect(downloadSnapshot()[0].status).toBe('error');
+  expect(console.error).toHaveBeenCalledExactlyOnceWith('Video download failed', expect.objectContaining({ phase: 'request', httpStatus: 401 }));
+  expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain('private credentials');
+});
+
+test('closing the overlay during authorization prevents a late download start', async () => {
+  let release!: () => void;
+  vi.mocked(openMedia).mockResolvedValueOnce({ size: 100, mime: 'video/mp4', renewTransfer: vi.fn(() => new Promise<void>((resolve) => { release = resolve; })), read: vi.fn(), cancel: vi.fn(), dispose: vi.fn() });
+  const view = await mediaUrl(video, keys);
+  const starting = startDownload(view.url);
+  view.dispose();
+  release();
+  await starting;
+  expect(document.querySelector('iframe')).toBeNull();
+  expect(downloadSnapshot()[0]).toMatchObject({ status: 'cancelled', reason: 'overlay-closed' });
 });

@@ -22,8 +22,9 @@ const openMedia = async function (video: Video, keys: Keys) {
     size = Number(head.headers.get('Content-Length'));
   const info = layout(size);
 
-  const transferId = head.headers.get('X-Video-Transfer');
-  if (!transferId) throw new Error('transfer');
+  const initialTransferId = head.headers.get('X-Video-Transfer');
+  if (!initialTransferId) throw new Error('transfer');
+  let transferId = initialTransferId;
 
   const read = async function (from: number, to: number, signal?: AbortSignal) {
     let response: Response;
@@ -53,6 +54,14 @@ const openMedia = async function (video: Video, keys: Keys) {
 
   return {
     cancel,
+
+    /** Rechecks the session and video, renews session expiry and authorizes subsequent download ranges. */
+    async renewTransfer() {
+      const response = await request(path, { method: 'HEAD' });
+      const next = response.headers.get('X-Video-Transfer');
+      if (!next || Number(response.headers.get('Content-Length')) !== size) throw new Error('transfer');
+      transferId = next;
+    },
 
     dispose() {
       for (const id of streams.keys()) cancel(id);

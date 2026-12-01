@@ -166,7 +166,7 @@ const videoRoutes = function (app: FastifyInstance, videos: VideoService, auth: 
     return reply.code(204).send(null);
   });
 
-  /** HEAD /api/video/file/:videoId — Any authenticated user. Encrypted size and X-Video-Transfer authorization for chunk-range playback. The context expires with the session. */
+  /** HEAD /api/video/file/:videoId — Any authenticated user. Rechecks access and renews the session on opening a video and before every download. Returns encrypted size and fresh X-Video-Transfer authorization; ranges do not renew expiry. */
   router.head('/file/:videoId', { config: { swagger: { exposeHeadRoute: true } }, schema: { params, response: { 200: Type.Null(), ...errorResponses } } }, async (request, reply) => {
     await requireVideo(request.params.videoId);
     const size = await videos.videoFileSize(request.params);

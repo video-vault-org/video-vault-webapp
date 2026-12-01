@@ -95,6 +95,29 @@ describe('session-bound media transfers', () => {
     expect((await app.inject({ url: '/api/video/file/v', headers: transfer })).statusCode).toBe(401);
   });
 
+  test('a fresh download start after 55 minutes renews expiry and ranges remain valid beyond the original deadline without database access', async () => {
+    const initial = Date.now();
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(initial);
+    await download();
+    clock.mockReturnValue(initial + 55 * 60_000);
+    const queries = reads();
+    const renewal = jest.spyOn(db, 'renewSessionById');
+    const transfer = await download();
+    expect(renewal).toHaveBeenLastCalledWith(expect.objectContaining({ expiresAt: initial + 115 * 60_000 }));
+    for (const query of queries) {
+      expect(query).toHaveBeenCalledTimes(1);
+      query.mockClear();
+    }
+    renewal.mockClear();
+    clock.mockReturnValue(initial + 65 * 60_000);
+    expect((await app.inject({ url: '/api/video/file/v', headers: transfer })).statusCode).toBe(206);
+    for (const query of queries) expect(query).not.toHaveBeenCalled();
+    expect(renewal).not.toHaveBeenCalled();
+    clock.mockReturnValue(initial + 115 * 60_000);
+    expect((await app.inject({ method: 'HEAD', url: '/api/video/file/v', headers })).statusCode).toBe(401);
+    expect(renewal).not.toHaveBeenCalled();
+  });
+
   test('upload start, completion and file submit renew TTL, but upload packets perform no renewal writes', async () => {
     const initial = Date.now();
     const clock = jest.spyOn(Date, 'now').mockReturnValue(initial);

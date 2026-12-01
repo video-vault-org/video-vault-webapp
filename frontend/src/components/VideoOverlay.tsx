@@ -74,11 +74,11 @@ const VideoOverlay = function ({
         <ErrorMessage text={task.error} />
         <div className="actions">
           {src && (
-            <a className="button" href={`${src}?download=1`} aria-disabled={downloading} onClick={(event) => {
+            <a className="button" href={`${src}?download=1`} aria-disabled={downloading} onClick={async (event) => {
               event.preventDefault();
               if (!downloading) {
                 try {
-                  startDownload(src);
+                  await startDownload(src);
                 } catch {
                   task.setError(t('Download konnte nicht gestartet werden.', 'Download could not be started.'));
                 }
