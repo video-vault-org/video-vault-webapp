@@ -117,4 +117,6 @@ npm run test:frontend
 
 Backend integration tests use Testcontainers and need Docker for the external database/storage adapters.
 
+**PostgreSQL:** Integration tests run against PostgreSQL 18.1. Other versions may work but are not explicitly tested.
+
 Build and deployment protections, artifact verification and required GitHub account/repository settings are described in the [build integrity guide](./docker/README.md#build-integrity-and-repository-settings). Use `npm run security:check` and `npm run test:security` alongside the existing checks.
