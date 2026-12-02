@@ -662,7 +662,14 @@ const Application = function () {
           )}
         </p>
       )}
-      {workerUpdate && <p className="notice" role="status">{t('Update verfügbar. Schließe nach Abschluss deiner Downloads alle VideoVault-Tabs und öffne die App erneut.', 'Update available. After your downloads finish, close all VideoVault tabs and reopen the app.')}</p>}
+      {workerUpdate && (
+        <p className="notice" role="status">
+          {t(
+            `Update verfügbar. Schließe nach Abschluss deiner Downloads alle '${config?.app.title ?? 'VideoVault'}' Tabs und öffne die App erneut.`,
+            `Update available. After your downloads finish, close all '${config?.app.title ?? 'VideoVault'}' tabs and reopen the app.`
+          )}
+        </p>
+      )}
       {config && <ErrorMessage text={task.error} />}
       {!config ? (
         <main className="loading">

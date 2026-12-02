@@ -69,6 +69,24 @@ const login = async function () {
   return actor;
 };
 
+test.each(['de', 'en'])('uses the configured application title in the worker update notice (%s)', async (language) => {
+  const original = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (input, init) =>
+    String(input) === '/bootstrap'
+      ? new Response(JSON.stringify({ ...config, app: { title: 'Familie & Freunde' } }))
+      : original(input, init)
+  );
+  render(<App />);
+  await screen.findByText('Familie & Freunde');
+  if (language === 'en') fireEvent.click(screen.getByRole('button', { name: 'Sprache wechseln' }));
+  act(() => window.dispatchEvent(new Event('vault:worker-update')));
+  expect(screen.getByRole('status')).toHaveTextContent(
+    language === 'de'
+      ? 'Update verfügbar. Schließe nach Abschluss deiner Downloads alle \'Familie & Freunde\' Tabs und öffne die App erneut.'
+      : 'Update available. After your downloads finish, close all \'Familie & Freunde\' tabs and reopen the app.'
+  );
+});
+
 test('logs in, loads since=0, stores ciphertext only and grays out forbidden actions', async () => {
   const actor = await login();
   expect(screen.getByText('1 Video · verschlüsselt gespeichert')).toBeVisible();
