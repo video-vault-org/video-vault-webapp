@@ -18,3 +18,35 @@ For upgrades, stop the server, back up instance data, replace built code/static 
 Read the [project README](https://github.com/video-vault-org/video-vault-webapp) for configuration details. Source build commands in the project documentation apply to a source checkout, not this prebuilt ZIP.
 
 Authentication uses database-backed sessions with HttpOnly, Secure, SameSite=Strict cookies. Serve the application over HTTPS using an external reverse proxy and configure VIDEO_VAULT_TRUST_PROXY for that proxy; it must overwrite forwarded host/protocol headers so CSRF origin checks see the public HTTPS origin. SESSION_TTL_SECONDS sets the fixed lifetime (default 3600). Local HTTP development outside production mode requires HOST=127.0.0.1 and VIDEO_VAULT_INSECURE_LOCAL_COOKIES=true. For DynamoDB, also create sessions and session-versions from the included table definitions and enable TTL on sessions.ttl. Never apply TTL to session-versions.
+
+## HTTP/3 and slow downloads
+
+HTTP/3 uses QUIC over UDP. Suboptimal server or operating-system configuration, limited UDP buffers or packet-processing capacity, and problems along the network path can make it slower than HTTP/2 over TCP. Router, firewall or provider handling of UDP/QUIC can affect performance even when HTTP/3 connections succeed. Low local UDP error counters do not rule out losses elsewhere on the path.
+
+For VideoVault's large, mostly sequential media transfers, the expected benefit of HTTP/3 over a well-performing HTTP/2 connection is usually small. If downloads are unusually slow over HTTP/3 and investigating QUIC is unwanted or too time-consuming, we recommend disabling HTTP/3 at the HTTPS reverse proxy while keeping HTTP/2 enabled. VideoVault does not require HTTP/3 for playback, downloads, uploads or offline functionality. Check the actual protocol of the `/api/video/file/…` requests in the browser's Network panel when comparing speeds.
+
+For Caddy, the following complete example enables HTTP/1.1 and HTTP/2 while disabling HTTP/3. HTTPS remains enabled:
+
+```caddyfile
+{
+    acme_ca https://acme-v02.api.letsencrypt.org/directory
+    servers {
+        protocols h1 h2
+    }
+}
+
+videos.example.com {
+    reverse_proxy 127.0.0.1:3210
+}
+```
+
+Replace the domain and upstream address with your installation's values. The `servers` setting above applies to all Caddy HTTP servers, not only this site. If your Caddyfile already has a global options block, merge the setting into that first block instead of adding a second one. See the [Caddy protocol options](https://caddyserver.com/docs/caddyfile/options#protocols).
+
+Validate and reload a host-installed Caddy:
+
+```sh
+sudo caddy validate --config /etc/caddy/Caddyfile
+sudo systemctl reload caddy
+```
+
+Establish a new browser connection after applying the configuration and confirm that media requests use HTTP/2. For a containerized proxy, validate and reload its configuration using that deployment's management commands.
