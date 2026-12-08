@@ -90,37 +90,26 @@ Correct proxy host/protocol forwarding is also required for CSRF origin checks o
 
 After source changes, rebuild with `npm run build` and restart the server. Stop with Ctrl+C or SIGTERM for a graceful shutdown.
 
-## HTTP/3 and slow downloads
+## HTTP/3
 
-HTTP/3 uses QUIC over UDP. Suboptimal server or operating-system configuration, limited UDP buffers or packet-processing capacity, and problems along the network path can make it slower than HTTP/2 over TCP. Router, firewall or provider handling of UDP/QUIC can affect performance even when HTTP/3 connections succeed. Low local UDP error counters do not rule out losses elsewhere on the path.
+### Recommendation on using HTTP/3
 
-For VideoVault's large, mostly sequential media transfers, the expected benefit of HTTP/3 over a well-performing HTTP/2 connection is usually small. If downloads are unusually slow over HTTP/3 and investigating QUIC is unwanted or too time-consuming, we recommend disabling HTTP/3 at the HTTPS reverse proxy while keeping HTTP/2 enabled. VideoVault does not require HTTP/3 for playback, downloads, uploads or offline functionality. Check the actual protocol of the `/api/video/file/…` requests in the browser's Network panel when comparing speeds.
+VideoVault needs only a small number of parallel HTTP requests to load the frontend and thumbnails, and focuses on video-on-demand streaming and uploading and downloading large files. The specific benefits of HTTP/3 therefore apply only to a limited extent.
 
-For Caddy, the following complete example enables HTTP/1.1 and HTTP/2 while disabling HTTP/3. HTTPS remains enabled:
+Especially for large file transfers, HTTP/3 can cause lower throughput and higher CPU usage than HTTP/2. Possible reasons include:
 
-```caddyfile
-{
-    acme_ca https://acme-v02.api.letsencrypt.org/directory
-    servers {
-        protocols h1 h2
-    }
-}
+- Higher processing overhead for QUIC and UDP packets.
+- Different levels of optimization in client-side and server-side QUIC implementations.
+- Limited hardware acceleration and available system resources.
+- Throttling or inefficient processing of UDP traffic by routers, firewalls or internet service providers.
 
-videos.example.com {
-    reverse_proxy 127.0.0.1:3210
-}
-```
+Particularly in small self-hosting environments with limited hardware resources and heterogeneous client and network environments, HTTP/2 can therefore be the faster and more reliable choice.
 
-Replace the domain and upstream address with your installation's values. The `servers` setting above applies to all Caddy HTTP servers, not only this site. If your Caddyfile already has a global options block, merge the setting into that first block instead of adding a second one. See the [Caddy protocol options](https://caddyserver.com/docs/caddyfile/options#protocols).
+**It is therefore recommended to disable HTTP/3.**
 
-Validate and reload a host-installed Caddy:
+HTTP/3 should be disabled at the publicly accessible reverse proxy. HTTPS encryption and HTTP/2 remain unaffected.
 
-```sh
-sudo caddy validate --config /etc/caddy/Caddyfile
-sudo systemctl reload caddy
-```
-
-Establish a new browser connection after applying the configuration and confirm that media requests use HTTP/2. For a containerized proxy, validate and reload its configuration using that deployment's management commands.
+For nginx, Caddy and Traefik configuration examples, see [Disable HTTP/3 globally or suppress discovery per domain](https://gist.github.com/johanna-herrmann/7d9636c2e7df1b5b4274cde754f4a5fd#english).
 
 ## Docker and downloadable releases
 
