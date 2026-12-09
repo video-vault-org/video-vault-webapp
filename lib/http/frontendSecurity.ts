@@ -5,7 +5,6 @@ import { join } from 'node:path';
 interface FrontendSecurity {
   policy: string;
   assets: Map<string, Buffer>;
-  worker?: () => Promise<Buffer>;
 }
 
 const basePolicy = "default-src 'none'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'";
@@ -13,7 +12,8 @@ const resourcePolicy = "connect-src 'self' data: https://api.pwnedpasswords.com/
 const workerPolicy = `${basePolicy}; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' data:; worker-src 'self'`;
 
 /** Validate every immutable build asset and keep its verified bytes in memory to prevent later file replacement. */
-const loadFrontendSecurity = async function (directory: string, html: string): Promise<FrontendSecurity> {
+const loadFrontendSecurity = async function (directory: string, html: string, version?: string): Promise<FrontendSecurity> {
+  if (version !== undefined && !/^[a-f0-9]{64}$/.test(version)) throw new Error('Invalid frontend branding version');
   let raw: unknown;
   try {
     raw = JSON.parse(await readFile(join(directory, '.frontend-integrity.json'), 'utf8'));
@@ -35,21 +35,15 @@ const loadFrontendSecurity = async function (directory: string, html: string): P
     assets.set(path, bytes);
   }
   const template = assets.get('/.sw.template.js')!.toString('utf8');
-  const readWorker = async function (): Promise<Buffer> {
-    const worker = await readFile(join(directory, 'sw.js'));
-    const marker = '__VIDEOVAULT_IMAGES_VERSION__';
-    const offset = template.indexOf(marker);
-    const version = offset < 0 ? '' : worker.toString('utf8').slice(offset, offset + 64);
-    if (!worker.equals(Buffer.from(template)) && (!/^[a-f0-9]{64}$/.test(version) || !worker.equals(Buffer.from(template.split(marker).join(version))))) throw new Error('Frontend service worker integrity check failed');
-    return worker;
-  };
-  const worker = await readWorker();
+  const marker = '__VIDEOVAULT_IMAGES_VERSION__';
+  if (!template.includes(marker)) throw new Error('Frontend service worker template is invalid; run npm run build:frontend');
+  const worker = Buffer.from(version === undefined ? template : template.split(marker).join(version));
   assets.delete('/.sw.template.js');
   assets.set('/sw.js', worker);
   // The build supplies SRI; a missing or modified entry tag must not silently weaken the policy.
   const scripts = [...html.matchAll(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi)];
   if (scripts.length !== 1 || !scripts[0][0].includes(`src="${manifest.entry}"`) || !scripts[0][0].includes(`integrity="${files[manifest.entry]}"`)) throw new Error('Invalid frontend entry HTML');
-  return { policy: `${basePolicy}; ${resourcePolicy}; script-src '${files[manifest.entry]}' 'strict-dynamic' 'wasm-unsafe-eval'; script-src-attr 'none'`, assets, worker: readWorker };
+  return { policy: `${basePolicy}; ${resourcePolicy}; script-src '${files[manifest.entry]}' 'strict-dynamic' 'wasm-unsafe-eval'; script-src-attr 'none'`, assets };
 };
 
 export { basePolicy, workerPolicy, loadFrontendSecurity };

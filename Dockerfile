@@ -35,8 +35,7 @@ COPY img/default.* ./default-images/
 COPY docker/entrypoint.sh /usr/local/bin/video-vault
 COPY docker/healthcheck.mjs ./docker-healthcheck.mjs
 RUN chmod 755 /usr/local/bin/video-vault && mkdir /data && chown node:node /data \
-    && chown node:node public/index.html public/sw.js public/logo.png public/videovault-logo.png public/icon-32.png public/icon-192.png public/icon-512.png \
-    && chmod -R a-w public/assets public/.frontend-integrity.json public/.sw.template.js \
+    && chmod -R a-w public \
     && node --input-type=module -e "await import('argon2'); await import('node:sqlite');"
 USER node
 WORKDIR /data

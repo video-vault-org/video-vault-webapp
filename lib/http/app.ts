@@ -27,6 +27,7 @@ import { MetaConfig, DEFAULT_META_CONFIG, metaConfigSchema } from '@/meta/config
 import { metaConfigResponse } from './metaSchema';
 import { escapeHtml, setPageTitle } from '@/util/html';
 import { basePolicy, workerPolicy, loadFrontendSecurity } from './frontendSecurity';
+import { PreparedFrontend } from '@/images';
 
 /** Creates Fastify/Pino before adapter initialization. Trusts loopback proxies by default; VIDEO_VAULT_TRUST_PROXY replaces this list. */
 const createHttpServer = function ({
@@ -74,6 +75,7 @@ const createApp = function (
     appConfig = { title: DEFAULT_APP_TITLE },
     metaConfig = DEFAULT_META_CONFIG,
     staticDirectory = './public',
+    frontend,
     temporaryDirectory = './tmp',
     maxVideoBytes,
     maxThumbnailBytes,
@@ -85,6 +87,7 @@ const createApp = function (
     appConfig?: AppConfig;
     metaConfig?: MetaConfig;
     staticDirectory?: string;
+    frontend?: PreparedFrontend;
     temporaryDirectory?: string;
     maxVideoBytes?: number;
     maxThumbnailBytes?: number;
@@ -244,25 +247,27 @@ const createApp = function (
   app.register(async (router) => commentRoutes(router, comments, videos, auth), { prefix: '/api' });
 
   app.register(async (router) => {
-    const html = setPageTitle(await readFile(resolve(staticDirectory, 'index.html'), 'utf8'), title);
-    const security = await loadFrontendSecurity(resolve(staticDirectory), html);
+    const html = frontend?.html ?? setPageTitle(await readFile(resolve(staticDirectory, 'index.html'), 'utf8'), title);
+    const security = await loadFrontendSecurity(resolve(staticDirectory), html, frontend?.version);
 
-    // Immutable assets use verified memory; worker branding updates must still match the retained template.
+    // Executable assets, the stamped worker and selected images are process-local snapshots.
     const asset = async function (request: FastifyRequest, reply: FastifyReply) {
       const path = request.url.split('?')[0];
-      const bytes = path === '/sw.js' && security.worker ? await security.worker() : security.assets.get(path);
+      const bytes = security.assets.get(path) ?? frontend?.images.get(path);
       if (!bytes) throw new HttpError(404, 'Not found');
-      const mime = path.endsWith('.js') ? 'text/javascript; charset=utf-8' : path.endsWith('.wasm') ? 'application/wasm' : path.endsWith('.css') ? 'text/css; charset=utf-8' : 'application/octet-stream';
+      const mime = path.endsWith('.js') ? 'text/javascript; charset=utf-8' : path.endsWith('.wasm') ? 'application/wasm' : path.endsWith('.css') ? 'text/css; charset=utf-8' : path.endsWith('.png') ? 'image/png' : 'application/octet-stream';
       return reply
         .type(mime)
         .header('Content-Security-Policy', workerPolicy)
-        .header('Cache-Control', path === '/sw.js' ? 'no-cache' : 'public, max-age=31536000, immutable')
+        .header('Cache-Control', path === '/sw.js' || frontend?.images.has(path) ? 'no-cache' : 'public, max-age=31536000, immutable')
         .send(bytes);
     };
 
     router.get('/assets/*', { schema: { hide: true } }, asset);
 
     if (security.assets.has('/sw.js')) router.get('/sw.js', { schema: { hide: true } }, asset);
+
+    for (const path of frontend?.images.keys() ?? []) router.get(path, { schema: { hide: true } }, asset);
 
     /** GET/HEAD / and /index.html — Public. Adds request-specific, absolute OG page/image URLs without query or fragment data. */
     const index = async function (request: FastifyRequest, reply: FastifyReply) {

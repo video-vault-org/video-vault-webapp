@@ -11,7 +11,7 @@ This ZIP contains the compiled backend, built frontend, default images, DynamoDB
 
 The first browser sign-in creates the archive keys. Give the initial admin the editor role in user management to enable uploads.
 
-Keep the `conf`, `storage` (if local storage), `.salt` and SQLite database with the installation. Back them up together. Relative paths in the configuration refer to the working directory from which the app and its CLI commands run. Only the existing branding output files (`public/index.html`, `public/sw.js`, the logo and icons) need to be writable for startup. Keep `built/`, `node_modules/`, `public/assets/`, `public/.frontend-integrity.json` and `public/.sw.template.js` owned by a separate deployment user and read-only to the server account. Preserve dotfiles when deploying.
+Keep the `conf`, `storage` (if local storage), `.salt` and SQLite database with the installation. Back them up together. Relative paths in the configuration refer to the working directory from which the app and its CLI commands run. Startup prepares the HTML title, selected images and versioned service worker entirely in memory without modifying static build files. Keep `built/`, `node_modules/`, all of `public/` and source images owned by a separate deployment user and read-only to the server account. Only instance data needs write access. Preserve dotfiles when deploying.
 
 For upgrades, stop the server, back up instance data, replace built code/static files/default images and the two package files, run `npm ci --omit=dev --ignore-scripts` followed by `npm rebuild argon2` again and restart. Do not replace configuration or instance data with files from another installation.
 

@@ -39,7 +39,10 @@ describe('startServer', () => {
   const environment = { ...process.env };
 
   beforeEach(async () => {
-    jest.mocked(prepareFrontend).mockReset().mockResolvedValue('image-version');
+    jest
+      .mocked(prepareFrontend)
+      .mockReset()
+      .mockResolvedValue({ html: 'VideoVault', images: new Map(), version: 'a'.repeat(64) });
     directory = await mkdtemp(join(tmpdir(), 'video-vault-server-'));
     await writeFile(join(directory, 'index.html'), 'VideoVault');
     jest.mocked(loadMetaConfig).mockReset().mockResolvedValue(null);
@@ -191,7 +194,7 @@ describe('startServer', () => {
   test('propagates a listen failure and closes initialized resources', async () => {
     occupying = createServer();
     await new Promise<void>((done) => occupying!.listen(0, '127.0.0.1', done));
-    await expect(startServer({ port: (occupying.address() as AddressInfo).port, host: '127.0.0.1' })).rejects.toMatchObject({ code: 'EADDRINUSE' });
+    await expect(startServer({ port: (occupying.address() as AddressInfo).port, host: '127.0.0.1', staticDirectory: directory })).rejects.toMatchObject({ code: 'EADDRINUSE' });
     expect(resetDb).toHaveBeenCalledTimes(1);
   });
 

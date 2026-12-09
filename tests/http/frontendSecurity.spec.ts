@@ -1,9 +1,10 @@
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, rm, chmod, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { createApp } from '@/http/app';
 import { loadFrontendSecurity } from '@/http/frontendSecurity';
+import { prepareFrontend } from '@/images';
 
 const digest = (bytes: string) => `sha256-${createHash('sha256').update(bytes).digest('base64')}`;
 
@@ -62,17 +63,102 @@ describe('verified frontend and strict CSP', () => {
       expect((await app.inject('/.frontend-integrity.json')).statusCode).toBe(404);
       const rebranded = template.replace('__VIDEOVAULT_IMAGES_VERSION__', 'b'.repeat(64));
       await writeFile(join(directory, 'sw.js'), rebranded);
-      expect((await app.inject('/sw.js')).body).toBe(rebranded);
+      expect((await app.inject('/sw.js')).body).toBe(template);
       await writeFile(join(directory, 'sw.js'), 'malicious();');
-      expect((await app.inject('/sw.js')).statusCode).toBe(500);
+      expect((await app.inject('/sw.js')).body).toBe(template);
+      await rm(join(directory, 'sw.js'));
+      expect((await app.inject('/sw.js')).body).toBe(template);
     } finally {
       await app.close();
     }
   });
 
-  test.each(['assets/app.js', '.sw.template.js', 'sw.js'])('rejects modification of %s before startup', async (path) => {
+  test.each(['assets/app.js', '.sw.template.js'])('rejects modification of %s before startup', async (path) => {
     await writeFile(join(directory, path), 'malicious();');
     await expect(loadFrontendSecurity(directory, html)).rejects.toThrow(/integrity check failed/);
+  });
+
+  test('generates the worker from verified bytes and validates the branding version', async () => {
+    await rm(join(directory, 'sw.js'));
+    const loaded = await loadFrontendSecurity(directory, html, 'b'.repeat(64));
+    expect(loaded.assets.get('/sw.js')?.toString()).toBe(template.replace('__VIDEOVAULT_IMAGES_VERSION__', 'b'.repeat(64)));
+    await expect(loadFrontendSecurity(directory, html, "';injected();'")).rejects.toThrow('branding version');
+    await writeFile(join(directory, '.sw.template.js'), 'missing marker');
+    await writeFile(join(directory, '.frontend-integrity.json'), JSON.stringify({ ...manifest, files: { ...manifest.files, '/.sw.template.js': digest('missing marker') } }));
+    await expect(loadFrontendSecurity(directory, html, 'b'.repeat(64))).rejects.toThrow('template is invalid');
+  });
+
+  test('serves prepared titles, images and worker bytes unchanged until restart, including HEAD', async () => {
+    const services = {
+      auth: { watchTransfers: jest.fn().mockReturnValue(jest.fn()), watchSessionRenewals: jest.fn().mockReturnValue(jest.fn()) },
+      users: {},
+      videos: {},
+      comments: {}
+    } as unknown as Parameters<typeof createApp>[0];
+    const frontend = {
+      html: '<title>Private archive</title>' + html,
+      images: new Map([
+        ['/logo.png', Buffer.from('selected')],
+        ['/videovault-logo.png', Buffer.from('original')]
+      ]),
+      version: 'c'.repeat(64)
+    };
+    const app = createApp(services, { frontend, staticDirectory: directory, temporaryDirectory: directory, instanceSalt: 'ab'.repeat(32), logger: false });
+    try {
+      await app.ready();
+      await writeFile(join(directory, 'index.html'), 'replaced HTML');
+      await writeFile(join(directory, 'logo.png'), 'replaced image');
+      await writeFile(join(directory, '.sw.template.js'), 'replaced template');
+      expect((await app.inject('/')).body).toContain('<title>Private archive</title>');
+      for (const [path, content] of frontend.images) {
+        const response = await app.inject(path);
+        expect(response.body).toBe(content.toString());
+        expect(response.headers['content-type']).toBe('image/png');
+        expect(response.headers['cache-control']).toBe('no-cache');
+        const head = await app.inject({ method: 'HEAD', url: path });
+        expect(head.statusCode).toBe(200);
+        expect(Number(head.headers['content-length'])).toBe(content.length);
+        expect(head.body).toBe('');
+      }
+      const worker = await app.inject('/sw.js');
+      expect(worker.body).toBe(template.replace('__VIDEOVAULT_IMAGES_VERSION__', frontend.version));
+      expect(worker.headers['cache-control']).toBe('no-cache');
+    } finally {
+      await app.close();
+    }
+  });
+
+  test('starts with read-only public files and image sources without changing build output', async () => {
+    const imageDirectory = join(directory, 'img');
+    await mkdir(imageDirectory);
+    for (const name of ['logo.png', 'icon-32.png', 'icon-192.png', 'icon-512.png']) {
+      await writeFile(join(imageDirectory, `default.${name}`), name);
+      await chmod(join(imageDirectory, `default.${name}`), 0o444);
+    }
+    const originalHtml = '<title>VideoVault</title>' + html;
+    await writeFile(join(directory, 'index.html'), originalHtml);
+    const paths = ['index.html', 'sw.js', '.sw.template.js', '.frontend-integrity.json', 'assets/app.js'];
+    for (const path of paths) await chmod(join(directory, path), 0o444);
+    await chmod(join(directory, 'assets'), 0o555);
+    await chmod(imageDirectory, 0o555);
+    await chmod(directory, 0o555);
+    let app: ReturnType<typeof createApp> | undefined;
+    try {
+      const frontend = await prepareFrontend({ staticDirectory: directory, imageDirectory, prefix: 'default', title: 'Private archive' });
+      const services = { auth: { watchTransfers: jest.fn().mockReturnValue(jest.fn()), watchSessionRenewals: jest.fn().mockReturnValue(jest.fn()) }, users: {}, videos: {}, comments: {} } as unknown as Parameters<typeof createApp>[0];
+      app = createApp(services, { frontend, staticDirectory: directory, temporaryDirectory: directory, instanceSalt: 'ab'.repeat(32), logger: false });
+      await app.ready();
+      expect((await app.inject('/')).body).toContain('<title>Private archive</title>');
+      expect((await app.inject('/logo.png')).body).toBe('logo.png');
+      expect((await app.inject('/sw.js')).body).toContain(frontend.version);
+      expect(await readFile(join(directory, 'index.html'), 'utf8')).toBe(originalHtml);
+      expect(await readFile(join(directory, 'sw.js'), 'utf8')).toBe(template.replace('__VIDEOVAULT_IMAGES_VERSION__', 'a'.repeat(64)));
+    } finally {
+      await app?.close();
+      await chmod(directory, 0o755);
+      await chmod(join(directory, 'assets'), 0o755);
+      await chmod(imageDirectory, 0o755);
+    }
   });
 
   test('excludes pages, assets, API responses and errors from search indexing, including HEAD responses', async () => {

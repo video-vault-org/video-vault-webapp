@@ -24,8 +24,8 @@ import { DEFAULT_META_CONFIG } from '@/meta/config/MetaConfig';
  * SESSION_TTL_SECONDS overrides the default one-hour inactivity TTL (media packets do not renew it).
  * VIDEO_VAULT_INSECURE_LOCAL_COOKIES=true permits non-Secure cookies only with a loopback bind and request.
  * Temporary files with ctime older than 24 hours are cleaned on startup and hourly.
- * Prepares configured ./img branding and its service worker version in the static directory before listening.
- * Writes the application title to index.html. VIDEO_VAULT_TRUST_PROXY overrides the default loopback proxy IPs/CIDRs for public OG URLs.
+ * Prepares configured ./img branding and HTML in memory before listening; the HTTP layer stamps its verified worker template in memory.
+ * No static build files are written. VIDEO_VAULT_TRUST_PROXY overrides the default loopback proxy IPs/CIDRs for public OG URLs.
  * Requires ./conf/db.json; sessions and revocation versions use the configured database.
  * @returns The listening server and an idempotent close function that stops temporary-file cleanup and closes the database.
  * @throws If configuration, initialization or listening fails; initialized resources are closed on failure.
@@ -44,7 +44,7 @@ const startServer = async function ({ port, host = process.env.HOST ?? '0.0.0.0'
     const instanceSalt = await ensureInstanceSalt();
     const appConfig = (await loadAppConfig()) ?? { title: DEFAULT_APP_TITLE };
     const metaConfig = (await loadMetaConfig()) ?? DEFAULT_META_CONFIG;
-    await prepareFrontend({ staticDirectory, title: appConfig.title });
+    const frontend = await prepareFrontend({ staticDirectory, title: appConfig.title });
     const db = await loadDb(appConfig);
     const storage = await loadStorage();
     const auth = new AuthService(db, { sessionLifetimeSeconds: process.env.SESSION_TTL_SECONDS === undefined ? undefined : Number(process.env.SESSION_TTL_SECONDS) });
@@ -58,6 +58,7 @@ const startServer = async function ({ port, host = process.env.HOST ?? '0.0.0.0'
         metaConfig,
         instance: app,
         staticDirectory,
+        frontend,
         maxVideoBytes: process.env.VIDEO_UPLOAD_LIMIT_BYTES === undefined ? undefined : Number(process.env.VIDEO_UPLOAD_LIMIT_BYTES),
         maxThumbnailBytes: process.env.THUMBNAIL_UPLOAD_LIMIT_BYTES === undefined ? undefined : Number(process.env.THUMBNAIL_UPLOAD_LIMIT_BYTES)
       }

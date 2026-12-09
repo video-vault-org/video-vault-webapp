@@ -24,7 +24,8 @@ test('Docker code and integrity metadata are immutable to the runtime user', asy
   assert.match(dockerfile, /NODE_BUILD_IMAGE=node:26-bookworm@sha256:[a-f0-9]{64}/);
   assert.match(dockerfile, /NODE_RUNTIME_IMAGE=node:26-bookworm-slim@sha256:[a-f0-9]{64}/);
   assert(!dockerfile.includes('--chown=node:node /build/public'));
-  assert.match(dockerfile, /chmod -R a-w public\/assets public\/\.frontend-integrity.json public\/\.sw.template.js/);
+  assert.match(dockerfile, /chmod -R a-w public\s/);
+  assert(!/chown node:node public/.test(dockerfile));
   assert.match(dockerfile, /USER node/);
   assert.match(dockerfile, /npm ci --ignore-scripts/);
 });

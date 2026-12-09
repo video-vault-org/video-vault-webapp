@@ -32,12 +32,12 @@ describe('frontend images', () => {
 
   test('missing configuration returns null and startup uses the default images', async () => {
     expect(await loadConfig()).toBeNull();
-    const version = await prepareFrontend();
-    expect(version).toMatch(/^[0-9a-f]{64}$/);
-    for (const name of names) expect(await readFile(`public/${name}`, 'utf8')).toBe(`original ${name}`);
-    expect(await readFile('public/sw.js', 'utf8')).toBe(template.replace('__VIDEOVAULT_IMAGES_VERSION__', version));
+    const prepared = await prepareFrontend();
+    expect(prepared.version).toMatch(/^[0-9a-f]{64}$/);
+    for (const name of names) expect(prepared.images.get(`/${name}`)?.toString()).toBe(`original ${name}`);
+    expect(await readFile('public/sw.js', 'utf8')).toBe('previous worker');
     expect(await readFile('public/.sw.template.js', 'utf8')).toBe(template);
-    expect(await readFile('public/videovault-logo.png', 'utf8')).toBe('original logo.png');
+    expect(prepared.images.get('/videovault-logo.png')?.toString()).toBe('original logo.png');
   });
 
   test('saves and loads the selected prefix as formatted JSON', async () => {
@@ -99,17 +99,16 @@ describe('frontend images', () => {
       await utimes(`img/fm.${name}`, new Date(0), new Date(0));
     }
     await saveConfig({ prefix: 'fm' });
-    expect(await prepareFrontend()).toBe(first);
+    expect((await prepareFrontend()).version).toBe(first.version);
     expect(await readFile('public/sw.js', 'utf8')).toBe(originalWorker);
     await writeFile('img/fm.logo.png', 'replacement logo');
     const second = await prepareFrontend();
-    expect(second).not.toBe(first);
-    expect(await readFile('public/logo.png', 'utf8')).toBe('replacement logo');
-    expect(await readFile('public/videovault-logo.png', 'utf8')).toBe('original logo.png');
-    expect(await readFile('public/sw.js', 'utf8')).toContain(second);
-    expect(await readFile('public/sw.js', 'utf8')).not.toContain(first);
-    expect(await prepareFrontend()).toBe(second);
-    expect(await prepareFrontend({ prefix: 'default' })).toBe(first);
+    expect(second.version).not.toBe(first.version);
+    expect(second.images.get('/logo.png')?.toString()).toBe('replacement logo');
+    expect(second.images.get('/videovault-logo.png')?.toString()).toBe('original logo.png');
+    expect(await readFile('public/sw.js', 'utf8')).toBe(originalWorker);
+    expect((await prepareFrontend()).version).toBe(second.version);
+    expect((await prepareFrontend({ prefix: 'default' })).version).toBe(first.version);
   });
 
   test('changing the original footer logo updates the worker version while retaining the selected header logo', async () => {
@@ -118,11 +117,11 @@ describe('frontend images', () => {
     const first = await prepareFrontend({ prefix: 'fm' });
     await writeFile('img/default.logo.png', 'updated original footer logo');
     const second = await prepareFrontend({ prefix: 'fm' });
-    expect(second).not.toBe(first);
-    expect(await readFile('public/logo.png', 'utf8')).toBe('custom header logo');
-    expect(await readFile('public/videovault-logo.png', 'utf8')).toBe('updated original footer logo');
-    expect(await readFile('public/sw.js', 'utf8')).toContain(second);
-    expect(await prepareFrontend({ prefix: 'fm' })).toBe(second);
+    expect(second.version).not.toBe(first.version);
+    expect(second.images.get('/logo.png')?.toString()).toBe('custom header logo');
+    expect(second.images.get('/videovault-logo.png')?.toString()).toBe('updated original footer logo');
+    expect(await readFile('public/sw.js', 'utf8')).toBe('previous worker');
+    expect((await prepareFrontend({ prefix: 'fm' })).version).toBe(second.version);
   });
 
   test('a custom set still requires the original footer logo before changing public files', async () => {
@@ -138,9 +137,10 @@ describe('frontend images', () => {
     await writeFile('custom/.sw.template.js', template);
     await writeFile('custom/index.html', page);
     await writeFile('custom/other.txt', 'keep');
-    await prepareFrontend({ staticDirectory: 'custom', imageDirectory: 'img', prefix: 'default' });
+    const prepared = await prepareFrontend({ staticDirectory: 'custom', imageDirectory: 'img', prefix: 'default' });
     expect(await readFile('custom/other.txt', 'utf8')).toBe('keep');
-    expect(await readFile('custom/logo.png', 'utf8')).toBe('original logo.png');
+    expect(prepared.images.get('/logo.png')?.toString()).toBe('original logo.png');
+    await expect(readFile('custom/logo.png')).rejects.toMatchObject({ code: 'ENOENT' });
     expect(await readFile('public/sw.js', 'utf8')).toBe('previous worker');
   });
 
@@ -152,33 +152,37 @@ describe('frontend images', () => {
     await expect(readFile('public/logo.png')).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
-  test('requires a valid immutable build template before writing any images', async () => {
-    await writeFile('public/.sw.template.js', 'old build');
-    await expect(prepareFrontend()).rejects.toThrow('run npm run build:frontend');
-    await expect(readFile('public/logo.png')).rejects.toMatchObject({ code: 'ENOENT' });
+  test('prepares branding without creating directories, writing files or requiring a generated worker', async () => {
     await rm('public/.sw.template.js');
-    await expect(prepareFrontend()).rejects.toMatchObject({ code: 'ENOENT' });
+    await rm('public/sw.js');
+    const mkdirSpy = jest.spyOn(fs, 'mkdir').mockRejectedValue(new Error('Read-only filesystem'));
+    const writeSpy = jest.spyOn(fs, 'writeFile').mockRejectedValue(new Error('Read-only filesystem'));
+    const prepared = await prepareFrontend();
+    expect(prepared.images.size).toBe(5);
+    expect(prepared.html).toBe(page);
+    expect(mkdirSpy).not.toHaveBeenCalled();
+    expect(writeSpy).not.toHaveBeenCalled();
+    expect(await readFile('public/index.html', 'utf8')).toBe(page);
   });
 
-  test('propagates source read and destination write failures', async () => {
+  test('propagates source read failures', async () => {
     const error = new Error('Unavailable');
     jest.spyOn(fs, 'readFile').mockRejectedValueOnce(error);
     await expect(prepareFrontend({ prefix: 'default' })).rejects.toBe(error);
-    jest.spyOn(fs, 'writeFile').mockRejectedValueOnce(error);
-    await expect(prepareFrontend({ prefix: 'default' })).rejects.toBe(error);
   });
 
-  test('writes escaped titles into the static HTML and OG metadata and refreshes the offline cache when the title changes', async () => {
+  test('prepares escaped titles in memory and OG metadata and refreshes the offline cache when the title changes', async () => {
     const title = 'Family & <Friends> "$&"';
     const first = await prepareFrontend({ title });
-    const html = await readFile('public/index.html', 'utf8');
+    const html = first.html;
     expect(html).toContain('<title>Family &amp; &lt;Friends&gt; &quot;$&amp;&quot;</title>');
     expect(html).toContain('<meta property="og:title" content="Family &amp; &lt;Friends&gt; &quot;$&amp;&quot;" />');
     expect(html).toContain('content="__VIDEOVAULT_OG_IMAGE_URL__"');
-    expect(await prepareFrontend({ title })).toBe(first);
+    expect((await prepareFrontend({ title })).version).toBe(first.version);
     const second = await prepareFrontend({ title: 'Another archive' });
-    expect(second).not.toBe(first);
-    expect(await readFile('public/index.html', 'utf8')).toContain('<title>Another archive</title>');
-    expect(await readFile('public/sw.js', 'utf8')).toContain(second);
+    expect(second.version).not.toBe(first.version);
+    expect(second.html).toContain('<title>Another archive</title>');
+    expect(await readFile('public/index.html', 'utf8')).toBe(page);
+    expect(await readFile('public/sw.js', 'utf8')).toBe('previous worker');
   });
 });
