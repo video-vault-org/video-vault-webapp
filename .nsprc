@@ -1,34 +1,38 @@
 {
-  "1106734": {
-    "active": true,
-    "notes": "dev only and requires bad purpose"
-  },
   "1098094": {
     "active": true,
-    "notes": "dev only and requires bad purpose"
+    "notes": "Dev-only: braces@2 via esbuild-jest -> Jest 26 -> sane -> micromatch. ReDoS requires a crafted glob PATTERN, not a matching filename. This project supplies fixed test/watch patterns; exploiting it would require deliberately replacing those developer-controlled patterns. Never used by the server or frontend."
   },
   "1098681": {
     "active": true,
-    "notes": "dev only and requires bad purpose"
+    "notes": "Dev-only: micromatch@3 via esbuild-jest -> Jest 26 -> sane. ReDoS requires deliberately crafted developer-controlled test/watch glob patterns; matching untrusted filenames does not supply the pattern. No runtime import."
   },
   "1147955": {
     "active": true,
-    "notes": "dev only and requires bad purpose"
+    "notes": "Dev-only: decode-uri-component via sane -> micromatch -> snapdragon -> source-map-resolve. The decoder is only reached by snapdragon source-map generation, which sane does not enable. Exploitation here requires deliberately adding and invoking that unused path with malformed URI input; application URL decoding does not use this package."
   },
   "1243857": {
     "active": true,
-    "notes": "dev only and requires bad purpose"
-  },
-  "1244013": {
-    "active": true,
-    "notes": "dev only and requires bad purpose"
+    "notes": "Dev-only: same unreachable snapdragon source-map-generation path as advisory 1147955. sane only matches fixed watch patterns with no source-map generation; no server or browser URL input reaches decode-uri-component."
   },
   "1244623": {
     "active": true,
-    "notes": "dev only and requires bad purpose"
+    "notes": "Dev-only: remaining affected minimatch@9 belongs to testcontainers -> archiver-utils -> glob@10. Its glob patterns/options are developer-controlled, with no user-supplied patterns or directory-copy/build calls in our integration tests. Crafted pattern amplification would require deliberate test/tooling changes. Runtime @fastify/static uses patched minimatch@11."
+  },
+  "1250742": {
+    "active": true,
+    "notes": "Dev-only: affected glob@10 is used by archiver-utils through glob.sync without an AbortSignal; tests do not call the vulnerable cancellation API. Triggering post-abort traversal requires deliberately enabling that unused path. Runtime glob is patched."
+  },
+  "1251594": {
+    "active": true,
+    "notes": "Dev-only: older glob remains in Jest test/coverage discovery and testcontainers archiver-utils. This project does not use absolute glob ignore patterns as a confidentiality boundary or publish glob-selected files. The advisory needs such an ignore rule plus a brace-containing root; exploitation would require deliberately introducing a vulnerable export/copy operation. Runtime static-file glob is patched."
+  },
+  "1251034": {
+    "active": true,
+    "notes": "Dev-only: remaining affected minimatch@9 is internal to testcontainers archiver-utils/glob@10. No untrusted text is escaped and inserted into security allow/deny patterns by this project, and the tests do not build/copy directories with custom globs. Exploitation requires deliberately adding that unused pattern-construction path. Runtime minimatch is patched."
   },
   "1119441": {
     "active": true,
-    "notes": "v3/v5/v6 not used"
+    "notes": "Dev-only: uuid@10 through testcontainers/dockerode uses v4 only. The vulnerable v3/v5/v6 caller-provided-buffer functions are not called. Exploitation would require deliberate custom calls to those functions with invalid buffers; application identifiers use node:crypto randomUUID."
   }
 }
