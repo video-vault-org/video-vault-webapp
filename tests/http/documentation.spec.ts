@@ -87,6 +87,7 @@ describe('Swagger UI and OpenAPI documentation', () => {
     const document = response.json();
     expect(document.openapi).toBe('3.0.3');
     expect(document.info.title).toBe('VideoVault API');
+    expect(document.info.version).toBe('0.1.0');
     expect(document.paths['/login'].post.summary).toBe('Log in');
     expect(document.paths['/api/video/change/files/{videoId}'].patch).toBeDefined();
     expect(document.paths['/api/comments/{videoId}'].get).toBeDefined();

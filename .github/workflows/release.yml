@@ -4,8 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version, e.g. 1.2.3 or 1.3.0-rc.1 (a v prefix is optional)'
+        description: 'Version matching both package.json files, e.g. 0.1.0 (a v prefix is optional)'
         required: true
+        default: '0.1.0'
         type: string
       docker:
         description: 'Also publish the Docker Hub image'
@@ -53,8 +54,8 @@ jobs:
           fi
           node --input-type=module <<'JS'
           import { appendFileSync } from 'node:fs';
-          import { releaseVersion } from './scripts/release-version.mjs';
-          const release = releaseVersion(process.env.VERSION);
+          import { checkReleaseVersion } from './scripts/release-version.mjs';
+          const release = await checkReleaseVersion(process.env.VERSION, process.cwd());
           appendFileSync(process.env.GITHUB_OUTPUT, `version=${release.version}\ntag=${release.tag}\nprerelease=${release.prerelease}\n`);
           JS
           TAG="$(node --input-type=module -e "import { releaseVersion } from './scripts/release-version.mjs'; console.log(releaseVersion(process.env.VERSION).tag)")"

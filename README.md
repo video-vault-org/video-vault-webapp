@@ -6,6 +6,8 @@ A shared, end-to-end encrypted video archive with a React PWA and a TypeScript b
 
 Read the [security architecture](https://video-vault.de/SECURITY-ARCHITECTURE.html) for the protection model, visible metadata and security limits. The German/English document is maintained separately at `../video-vault-docs/SECURITY-ARCHITECTURE.html` in the shared workspace and is not bundled with the application or its releases.
 
+Frontend and backend share version **0.1.0** for the first release. See the [release guide](./docker/README.md#publish-a-version) for version updates and publication.
+
 ## Requirements and build
 
 Use Node.js **26** and npm. Run all commands below from the repository root. If you select PostgreSQL, MongoDB, DynamoDB or S3 storage, their services must be available and their credentials configured. Provision any required external databases and S3 buckets separately; `config:init` only writes configuration. DynamoDB table provisioning is described below.

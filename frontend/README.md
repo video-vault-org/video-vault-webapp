@@ -1,5 +1,7 @@
 # VideoVault frontend
 
+The frontend and backend share the application version **0.1.0** for the first release. Keep both package manifests and lockfiles in sync; see the [release guide](../docker/README.md#publish-a-version).
+
 Independent React + TypeScript + Vite project. German and English interfaces, with a service worker for installation, offline app assets, and authenticated decrypted range streaming.
 
 ## Install and run

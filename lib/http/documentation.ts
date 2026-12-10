@@ -73,7 +73,7 @@ const registerDocumentation = function (
       openapi: '3.0.3',
       info: {
         title: `${title} API`,
-        version: '0.0.1',
+        version: '0.1.0',
         description:
           'Encrypted video collection API. Load /bootstrap for the public instance salt before deriving the Base64 loginHash. Login expects that loginHash, not a plaintext password. Cookies are HttpOnly, Secure and SameSite=Strict. GET /session returns the CSRF token required in X-CSRF-Token for every write, including login. Credentials are never returned in JSON. In this UI, run GET /session, put csrfToken into Authorize (csrf), then login; replace it with the csrfToken returned by login. The browser manages the HttpOnly cookie automatically. Admin, editor and moderator roles are independent.'
       },

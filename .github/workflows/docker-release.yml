@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing version tag, e.g. v1.2.3'
+        description: 'Existing version tag, e.g. v0.1.0'
         required: true
         type: string
   workflow_call:
@@ -79,6 +79,15 @@ jobs:
             echo "$IMAGE:$RELEASE_TAG"
             echo 'TAGS'
           } >> "$GITHUB_OUTPUT"
+
+      - name: Check frontend and backend package versions
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+        run: |
+          node --input-type=module <<'JS'
+          import { checkReleaseVersion } from './scripts/release-version.mjs';
+          await checkReleaseVersion(process.env.RELEASE_TAG, process.cwd());
+          JS
 
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:

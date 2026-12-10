@@ -5,13 +5,13 @@ import { promisify } from 'node:util';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { releaseVersion } from './release-version.mjs';
+import { checkReleaseVersion } from './release-version.mjs';
 
 const run = promisify(execFile);
 
 /** Packages only built code, generated frontend, default branding and installation material; never instance data or native dependencies. */
 const packageRelease = async function ({ version, root = resolve(import.meta.dirname, '..'), output = join(root, 'release') }) {
-  const release = releaseVersion(version);
+  const release = await checkReleaseVersion(version, root);
   const temporary = await mkdtemp(join(tmpdir(), 'video-vault-release-'));
   try {
     const target = join(temporary, 'video-vault');
