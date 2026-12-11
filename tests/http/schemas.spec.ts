@@ -9,6 +9,7 @@ import { InMemoryStorageAdapter } from '@/storage/adapters/InMemoryStorageAdapte
 import { StorageWrapper } from '@/storage/StorageWrapper';
 import { User } from '@/domain/User';
 import { DEFAULT_META_CONFIG } from '@/meta/config/MetaConfig';
+import { join } from 'node:path';
 
 const account: User = { userId: 'admin', username: 'alice', displayName: 'Alice', loginHash: 'private-hash', passwordKeySalt: 'salt', userKey: 'wrapped-key', admin: true, editor: true, moderator: true };
 const video = {
@@ -40,7 +41,7 @@ describe('compiled Fastify request and response schemas', () => {
     comments = new CommentService(db);
     jest.spyOn(auth, 'renewSession').mockImplementation(async () => Date.now() + 3600_000);
     jest.spyOn(auth, 'findSession').mockResolvedValue({ user: account, expiresAt: Date.now() + 3600_000, csrfToken: 'c'.repeat(43) });
-    app = createApp({ auth, users, videos, comments }, { instanceSalt: 'ab'.repeat(32), logger: false });
+    app = createApp({ auth, users, videos, comments }, { instanceSalt: 'ab'.repeat(32), staticDirectory: join(__dirname, 'fixtures'), logger: false });
   });
 
   afterEach(async () => {
@@ -148,7 +149,12 @@ describe('compiled Fastify request and response schemas', () => {
     const change = jest.spyOn(videos, 'changeVideosMetadata').mockResolvedValue(undefined);
     app = createApp(
       { auth, users, videos, comments },
-      { instanceSalt: 'ab'.repeat(32), logger: false, metaConfig: { ...DEFAULT_META_CONFIG, fields: [{ key: 'count', name: { de: 'Anzahl', en: 'Count' }, type: 'number', multiple: false, required: true, showInDetails: true, useAsFilter: true }] } }
+      {
+        instanceSalt: 'ab'.repeat(32),
+        staticDirectory: join(__dirname, 'fixtures'),
+        logger: false,
+        metaConfig: { ...DEFAULT_META_CONFIG, fields: [{ key: 'count', name: { de: 'Anzahl', en: 'Count' }, type: 'number', multiple: false, required: true, showInDetails: true, useAsFilter: true }] }
+      }
     );
     const metadata = { anything: ['arbitrary', { nested: true }] };
     const response = await app.inject({ method: 'PATCH', url: '/api/video/change/metadata/video', headers, payload: { metadata, lastModified: '2026-01-01T00:00:00Z', hmac: 'hmac' } });

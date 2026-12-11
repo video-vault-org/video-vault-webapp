@@ -10,6 +10,7 @@ import { CommentService } from '@/service/CommentService';
 import { InMemoryDatabaseAdapter } from '@/db/adapters/InMemoryDatabaseAdapter';
 import { InMemoryStorageAdapter } from '@/storage/adapters/InMemoryStorageAdapter';
 import { StorageWrapper } from '@/storage/StorageWrapper';
+import { join } from 'node:path';
 
 const capture = function (terminal = false, level = 'info') {
   let output = '';
@@ -235,7 +236,10 @@ describe('Fastify native Pino logging', () => {
     const db = new InMemoryDatabaseAdapter();
     const auth = new AuthService(db);
     jest.spyOn(auth, 'login').mockResolvedValue(null);
-    const app = createApp({ auth, users: new UserService(db), videos: new VideoService(new StorageWrapper(new InMemoryStorageAdapter()), db), comments: new CommentService(db) }, { instanceSalt: 'ab'.repeat(32), logger: captured.options });
+    const app = createApp(
+      { auth, users: new UserService(db), videos: new VideoService(new StorageWrapper(new InMemoryStorageAdapter()), db), comments: new CommentService(db) },
+      { instanceSalt: 'ab'.repeat(32), staticDirectory: join(__dirname, 'fixtures'), logger: captured.options }
+    );
     try {
       const challenge = await app.inject('/session');
       const csrfHeaders = { cookie: (challenge.headers['set-cookie'] as string[]).map((value) => value.split(';')[0]).join('; '), 'x-csrf-token': challenge.json().csrfToken };

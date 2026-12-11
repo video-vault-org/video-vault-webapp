@@ -8,6 +8,7 @@ import { CommentService } from '@/service/CommentService';
 import { InMemoryDatabaseAdapter } from '@/db/adapters/InMemoryDatabaseAdapter';
 import { InMemoryStorageAdapter } from '@/storage/adapters/InMemoryStorageAdapter';
 import { StorageWrapper } from '@/storage/StorageWrapper';
+import { join } from 'node:path';
 
 describe('public bootstrap', () => {
   const instanceSalt = 'AB'.repeat(32);
@@ -19,7 +20,7 @@ describe('public bootstrap', () => {
     const authenticate = jest.spyOn(auth, 'findSession');
     const server = createApp(
       { auth, users: new UserService(db), videos: new VideoService(new StorageWrapper(new InMemoryStorageAdapter()), db), comments: new CommentService(db) },
-      { instanceSalt: salt, appConfig: { title }, metaConfig, logger: false }
+      { instanceSalt: salt, appConfig: { title }, metaConfig, staticDirectory: join(__dirname, 'fixtures'), logger: false }
     );
     return { server, authenticate };
   };
