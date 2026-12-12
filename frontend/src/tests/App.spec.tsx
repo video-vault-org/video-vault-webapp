@@ -100,7 +100,7 @@ test('logs in, loads since=0, stores ciphertext only and grays out forbidden act
   );
   expect(screen.getByRole('link', { name: /Sicherheitsarchitektur/ })).toHaveAttribute(
     'href',
-    'https://video-vault.de/SECURITY-ARCHITECTURE.html'
+    'https://video-vault.de/de/sicherheit.html'
   );
   expect(calls).toContain('/api/video/0');
   expect(screen.getByRole('button', { name: /Video hinzufügen/ })).toBeDisabled();
@@ -178,7 +178,7 @@ test('searches decrypted content and switches all navigation language', async ()
   expect(screen.queryByRole('searchbox', { name: 'Personen' })).not.toBeInTheDocument();
   expect(screen.getByText('1 video · stored encrypted')).toBeVisible();
   expect(screen.getByRole('button', { name: /Add video/ })).toBeDisabled();
-  expect(screen.getByRole('link', { name: /Security architecture/ })).toBeVisible();
+  expect(screen.getByRole('link', { name: /Security architecture/ })).toHaveAttribute('href', 'https://video-vault.de/en/security.html');
 });
 
 test('uses cached bootstrap and requests local password to unlock an existing cookie session', async () => {

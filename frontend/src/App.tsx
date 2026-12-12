@@ -16,7 +16,7 @@ import { ThemeSelect } from './components/ThemeSelect';
 import { PasswordInput } from './components/PasswordInput';
 
 const WEBSITE = 'https://video-vault.de/';
-const SECURITY = 'https://video-vault.de/SECURITY-ARCHITECTURE.html';
+const SECURITY = { de: 'https://video-vault.de/de/sicherheit.html', en: 'https://video-vault.de/en/security.html' };
 const cachedUserKey = 'videovault.user';
 
 const Login = function ({
@@ -629,7 +629,7 @@ const Application = function () {
         </a>
         <nav>
           <ThemeSelect />
-          <a href={SECURITY} target="_blank" rel="noreferrer">
+          <a href={SECURITY[language]} target="_blank" rel="noreferrer">
             {t('Sicherheitsarchitektur', 'Security architecture')} ↗
           </a>
           <button
