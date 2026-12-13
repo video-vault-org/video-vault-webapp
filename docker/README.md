@@ -48,11 +48,11 @@ The `run` commands are interactive and use the same persistent volume as the ser
 ## Run a published image
 
 Set the image explicitly, for example in a local `.env` beside `compose.yaml`.<br>
-Replace `<namespace>` below with the desired namespace, `johanna1988` for the official image, your own Docker Hub namespace for a self-pushed image.<br>
+Replace `<image>` below with the desired image, `johanna1988/videovault` for the official image, your own Docker Hub Image for a self-pushed image.<br>
 Replace `<version>` below with the desired published version (without a leading `v`):
 
 ```dotenv
-VIDEO_VAULT_IMAGE=<namespace>/video-vault:<version>
+VIDEO_VAULT_IMAGE=<image>:<version>
 VIDEO_VAULT_HTTP_PORT=3210
 ```
 
