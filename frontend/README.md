@@ -1,6 +1,6 @@
 # VideoVault frontend
 
-The frontend and backend share the application version **0.1.0** for the first release. Keep both package manifests and lockfiles in sync; see the [release guide](../docker/README.md#publish-a-version).
+The frontend and backend share one application version, declared in their `package.json` files. Keep both package manifests and lockfiles in sync; see the [release guide](../docker/README.md#publish-a-version).
 
 Independent React + TypeScript + Vite project. German and English interfaces, with a service worker for installation, offline app assets, and authenticated decrypted range streaming.
 

@@ -6,7 +6,7 @@ A shared, end-to-end encrypted video archive with a React PWA and a TypeScript b
 
 Read the [security architecture](https://video-vault.de/en/security.html) for the protection model, visible metadata and security limits. The German/English document is maintained separately at `../video-vault-docs/SECURITY-ARCHITECTURE.html` in the shared workspace and is not bundled with the application or its releases.
 
-Frontend and backend share version **0.1.0** for the first release. See the [release guide](./docker/README.md#publish-a-version) for version updates and publication.
+Frontend and backend share one application version, declared in their `package.json` files. See the [release guide](./docker/README.md#publish-a-version) for version updates and publication.
 
 ## Requirements and build
 

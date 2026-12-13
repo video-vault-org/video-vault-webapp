@@ -4,9 +4,8 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version matching both package.json files, e.g. 0.1.0 (a v prefix is optional)'
+        description: 'Version matching both package.json files, e.g. 1.2.3 (a v prefix is optional)'
         required: true
-        default: '0.1.0'
         type: string
       docker:
         description: 'Also publish the Docker Hub image'

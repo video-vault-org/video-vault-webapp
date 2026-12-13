@@ -47,10 +47,10 @@ The `run` commands are interactive and use the same persistent volume as the ser
 
 ## Run a published image
 
-Set the image explicitly, for example in a local `.env` beside `compose.yaml`:
+Set the image explicitly, for example in a local `.env` beside `compose.yaml`. Replace `<version>` below with the desired published version (without a leading `v`):
 
 ```dotenv
-VIDEO_VAULT_IMAGE=your-namespace/video-vault:0.1.0
+VIDEO_VAULT_IMAGE=your-namespace/video-vault:<version>
 VIDEO_VAULT_HTTP_PORT=3210
 ```
 
@@ -68,9 +68,10 @@ For an existing installation, back up first, change the pinned version, run `doc
 To push manually, first create your Docker Hub repository, then authenticate interactively (credentials must never be build arguments):
 
 ```sh
+VERSION='<version>' # Replace with the version matching the source package manifests.
 docker login
 docker buildx build --platform linux/amd64,linux/arm64 \
-  -t your-namespace/video-vault:0.1.0 --push .
+  -t "your-namespace/video-vault:$VERSION" --push .
 ```
 
 The official GitHub workflow also publishes version labels, build provenance and an SBOM.
@@ -88,21 +89,21 @@ The official GitHub workflow also publishes version labels, build provenance and
 
 ## Publish a version
 
-The first release is **0.1.0** for both frontend and backend. Before each release, update both `package.json` files, both lockfiles (including their root package entries) and the OpenAPI version in `lib/http/documentation.ts` together, and commit the changes. ZIP packaging and Docker publication reject mismatching package versions.
+Frontend and backend must use the same release version. Before each release, update both `package.json` files, both lockfiles (including their root package entries) and the OpenAPI version in `lib/http/documentation.ts` together, and commit the changes. ZIP packaging and Docker publication reject mismatching package versions.
 
-In **Actions → Release ZIP and Docker → Run workflow**, select the default branch and enter a version such as `0.1.0` or `0.2.0-rc.1`. A leading `v` is accepted. The workflow:
+In **Actions → Release ZIP and Docker → Run workflow**, select the default branch and enter a version matching both package manifests, such as `1.2.3` or `1.3.0-rc.1`. A leading `v` is accepted. The workflow:
 
 1. Checks that the requested version matches backend, frontend and both lockfiles, refuses an existing version tag, installs locked dependencies, runs lint, backend/frontend tests and packaging tests.
 2. Builds the complete backend and frontend.
-3. Creates `video-vault-v0.1.0.zip` and its `.sha256` checksum, using only built application files, default branding, package manifests, DynamoDB definitions and documentation. The ZIP contains no instance data or `node_modules`; recipients install the production dependencies on their own platform. Installation instructions are included as `INSTALL.md`.
-4. Creates the Git tag `v0.1.0` at the exact source commit and a GitHub Release with both files and release notes generated from commits since the latest published release on the source history (including direct pushes). Entries are grouped by commit prefixes such as `feat:`, `fix:` and `docs:`, with a link to each included commit. Commits with `chore:`, `chores:` or `refactor:` prefixes (including scopes) are omitted. For release versions with a major version of at least 1, commits marked with `!` (for example `refactor(core)!:`) are included; for `0.x` releases they remain omitted. Without an earlier release, the same filtering applies to the full history.
+3. Creates `video-vault-v<version>.zip` and its `.sha256` checksum, using only built application files, default branding, package manifests, DynamoDB definitions and documentation. The ZIP contains no instance data or `node_modules`; recipients install the production dependencies on their own platform. Installation instructions are included as `INSTALL.md`.
+4. Creates the Git tag `v<version>` at the exact source commit and a GitHub Release with both files and release notes generated from commits since the latest published release on the source history (including direct pushes). Entries are grouped by commit prefixes such as `feat:`, `fix:` and `docs:`, with a link to each included commit. Commits with `chore:`, `chores:` or `refactor:` prefixes (including scopes) are omitted. For release versions with a major version of at least 1, commits marked with `!` (for example `refactor(core)!:`) are included; for `0.x` releases they remain omitted. Without an earlier release, the same filtering applies to the full history.
 5. Calls **Docker release** explicitly to build and push both CPU variants from that same commit. This explicit call is necessary because a Release created by `GITHUB_TOKEN` does not trigger a separate release-event workflow.
 
 The Docker workflow does not generate a separate changelog or calculate a new version. It builds the same source tag as the GitHub Release, verifies that its version matches both packages and lockfiles, and labels the image with that version and commit. The GitHub Release notes describe both the ZIP and Docker image. After a successful image publication, the workflow adds links to the current stable GitHub Release notes and the Releases page for older versions in a managed section of the Docker Hub overview, preserving the existing description. Retries replace this section instead of duplicating it; older releases and prereleases do not overwrite it. The change lists themselves remain on GitHub. The overview update uses the existing Docker Hub credentials; their owner must also be allowed to edit the repository overview. An API error fails the workflow, but leaves the already published image available.
 
-A stable image receives `0.1.0` and `v0.1.0`; the image for GitHub's current latest stable Release also receives `latest`. Pre-releases receive their exact version tags and never `latest`. Rebuilding an older Release does not roll back `latest`.
+A stable image receives `<version>` and `v<version>`; the image for GitHub's current latest stable Release also receives `latest`. Pre-releases receive their exact version tags and never `latest`. Rebuilding an older Release does not roll back `latest`.
 
-The **Also publish the Docker Hub image** checkbox defaults to `enabled`. Disable it for ZIP-only releases. ZIP publication and Docker publication are separate steps: a Docker failure does not undo an already published ZIP or tag. Fix the credentials/build issue and run **Docker release** manually with the existing `v0.1.0` tag to retry; do not rerun the ZIP workflow with that version.
+The **Also publish the Docker Hub image** checkbox defaults to `enabled`. Disable it for ZIP-only releases. ZIP publication and Docker publication are separate steps: a Docker failure does not undo an already published ZIP or tag. Fix the credentials/build issue and run **Docker release** manually with the existing `v<version>` tag to retry; do not rerun the ZIP workflow with that version.
 
 **Docker release** also runs for GitHub Releases published manually in the UI, provided their tags match the version format. That path publishes the image only; use the combined workflow for ZIP assets and automatic tagging. There are no pushes on ordinary commits or pull requests.
 
@@ -114,10 +115,11 @@ npm rebuild argon2 esbuild
 npm --prefix frontend ci --ignore-scripts
 npm --prefix frontend rebuild esbuild
 npm run build
-npm run release:zip -- 0.1.0
+VERSION="$(node -p "require('./package.json').version")"
+npm run release:zip -- "$VERSION"
 ```
 
-This needs the `zip` command (and `unzip` for packaging tests); GitHub's Ubuntu runner includes both. Output goes to ignored `release/`. Verify a downloaded ZIP with `sha256sum -c video-vault-v0.1.0.zip.sha256`, extract it and follow `INSTALL.md`. The complete workflows require Docker for the integration tests; GitHub-hosted Ubuntu runners provide it.
+This needs the `zip` command (and `unzip` for packaging tests); GitHub's Ubuntu runner includes both. Output goes to ignored `release/`. Verify a downloaded ZIP with `sha256sum -c video-vault-v<version>.zip.sha256`, extract it and follow `INSTALL.md`. The complete workflows require Docker for the integration tests; GitHub-hosted Ubuntu runners provide it.
 
 ## Build integrity and repository settings
 
@@ -137,8 +139,9 @@ Configure the controls owned by GitHub and your accounts separately:
 Verify downloaded artifacts **before** running them. For a ZIP, the checksum detects accidental changes; the attestation additionally verifies the GitHub repository/workflow identity:
 
 ```sh
-sha256sum -c video-vault-v0.1.0.zip.sha256
-gh attestation verify video-vault-v0.1.0.zip --repo video-vault-org/video-vault-webapp --signer-workflow video-vault-org/video-vault-webapp/.github/workflows/release.yml
+VERSION='<version>' # Replace with the version of the downloaded release.
+sha256sum -c "video-vault-v${VERSION}.zip.sha256"
+gh attestation verify "video-vault-v${VERSION}.zip" --repo video-vault-org/video-vault-webapp --signer-workflow video-vault-org/video-vault-webapp/.github/workflows/release.yml
 ```
 
 For an image, prefer the exact release digest and verify its provenance rather than relying only on a mutable tag:

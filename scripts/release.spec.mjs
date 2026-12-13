@@ -13,7 +13,7 @@ import { packageRelease } from './package-release.mjs';
 const run = promisify(execFile);
 
 test('normalizes stable and prerelease versions for Git and Docker', () => {
-  assert.deepEqual(releaseVersion('0.1.0'), { version: '0.1.0', tag: 'v0.1.0', prerelease: false });
+  assert.deepEqual(releaseVersion('0.1.1'), { version: '0.1.1', tag: 'v0.1.1', prerelease: false });
   assert.deepEqual(releaseVersion('1.2.3'), { version: '1.2.3', tag: 'v1.2.3', prerelease: false });
   assert.deepEqual(releaseVersion('v2.0.0-rc.1'), { version: '2.0.0-rc.1', tag: 'v2.0.0-rc.1', prerelease: true });
   for (const invalid of [undefined, '', 'latest', '01.2.3', '1.2', '1.2.3+build.1', '1.2.3-01', '1.2.3;echo secret', '1.2.3\nlatest', '../1.2.3', `1.2.3-${'a'.repeat(128)}`]) {
@@ -103,17 +103,17 @@ test('refuses mismatching frontend/backend versions and lockfile root versions b
   try {
     await mkdir(join(root, 'frontend'));
     const names = ['package.json', 'package-lock.json', 'frontend/package.json', 'frontend/package-lock.json'];
-    const manifest = { version: '0.1.0', packages: { '': { version: '0.1.0' } } };
+    const manifest = { version: '1.2.3', packages: { '': { version: '1.2.3' } } };
     for (const name of names) await writeFile(join(root, name), JSON.stringify(manifest));
-    assert.equal((await checkReleaseVersion('v0.1.0', root)).tag, 'v0.1.0');
+    assert.equal((await checkReleaseVersion('v1.2.3', root)).tag, 'v1.2.3');
     await assert.rejects(packageRelease({ root, version: '0.2.0' }), /does not match package.json/);
     for (const name of names) {
       await writeFile(join(root, name), JSON.stringify({ ...manifest, version: '0.2.0' }));
-      await assert.rejects(checkReleaseVersion('0.1.0', root), /does not match/);
+      await assert.rejects(checkReleaseVersion('1.2.3', root), /does not match/);
       await writeFile(join(root, name), JSON.stringify(manifest));
       if (name.endsWith('package-lock.json')) {
         await writeFile(join(root, name), JSON.stringify({ ...manifest, packages: { '': { version: '0.2.0' } } }));
-        await assert.rejects(checkReleaseVersion('0.1.0', root), /does not match/);
+        await assert.rejects(checkReleaseVersion('1.2.3', root), /does not match/);
         await writeFile(join(root, name), JSON.stringify(manifest));
       }
     }
