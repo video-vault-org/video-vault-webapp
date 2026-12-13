@@ -23,6 +23,11 @@ const publishDockerHubNotes = async function ({ repository, image, tag, username
   if (releaseVersion(tag).prerelease) return false;
   const call = async function (url, options, label) {
     const response = await request(url, { ...options, redirect: 'error', signal: AbortSignal.timeout(30000) });
+    if (response.status === 403 && label === 'Updating Docker Hub overview') {
+      throw new Error(
+        'Updating Docker Hub overview failed (HTTP 403): use a Docker Hub PAT with Read, Write & Delete permissions and an account allowed to edit this repository (Admin for organization repositories). Update the DOCKERHUB_TOKEN GitHub secret and rerun the Docker release job; the image has already been published.'
+      );
+    }
     if (!response.ok) throw new Error(`${label} failed (HTTP ${response.status})`);
     return response;
   };

@@ -83,6 +83,22 @@ test('API errors are reported without echoing credentials and do not trigger wri
   assert(!authFailure.calls.some((call) => call.method === 'PATCH'));
 });
 
+test('explains overview permission failures without exposing credentials', async () => {
+  const hub = mockHub();
+  const request = async function (url, init) {
+    return init.method === 'PATCH' ? new Response('private-error-body', { status: 403 }) : hub.request(url, init);
+  };
+
+  await assert.rejects(publishDockerHubNotes({ ...options, request }), (error) => {
+    assert(error.message.includes('Read, Write & Delete'));
+    assert(error.message.includes('DOCKERHUB_TOKEN'));
+    assert(error.message.includes('image has already been published'));
+    assert(!error.message.includes('private-error-body'));
+    assert(!error.message.includes(options.token));
+    return true;
+  });
+});
+
 test('Docker workflow synchronizes notes only after building and attesting the image', async () => {
   const workflow = await readFile(new URL('../.github/workflows/docker-release.yml', import.meta.url), { encoding: 'utf8' });
   assert(workflow.indexOf('run: node .release-tools/scripts/dockerhub-notes.mjs') > workflow.indexOf('name: Attest the published image'));
