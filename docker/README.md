@@ -65,7 +65,7 @@ docker compose run --rm --no-deps app admin:init
 docker compose up -d --no-build
 ```
 
-For an existing installation, back up first, change the pinned version, run `docker compose pull app` and `docker compose up -d --no-build`. Initialization is not repeated. Custom branding can be copied into `/data/img` and selected with `frontend:init`. This development application has no automatic schema migrations; schema changes may require recreating the database.
+For an existing installation, back up first, change the pinned version, run `docker compose pull app` and `docker compose up -d --no-build`. Initialization is not repeated. Custom branding can be copied into `/data/img` and selected with `frontend:init`.
 
 ## Push manually
 To push manually, first create your Docker Hub repository, then authenticate interactively (credentials must never be build arguments):
