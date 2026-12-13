@@ -33,6 +33,28 @@ test('preserves overview content and replaces only the managed notes section on 
   assert.equal(next.split('<!-- videovault-release-notes:start -->').length, 2);
 });
 
+test('updates the release example and all matching image versions while preserving other text and images', () => {
+  const overview = `Use a specific release, e.g. 0.1.1:
+
+docker pull example/image:0.1.1
+docker run example/image:0.1.1 config:init
+docker run example/image:0.1.1 admin:init
+other/image:0.1.1
+otherexample/image:0.1.1
+example/image-tools:0.1.1
+example/image:latest
+Unrelated version 0.1.1`;
+  const updated = overviewWithRelease(overview, { ...release, tag_name: 'v0.2.0' }, repository, 'example/image');
+  assert(updated.includes('Use a specific release, e.g. 0.2.0:'));
+  assert.equal(updated.match(/example\/image:0\.2\.0/g).length, 3);
+  assert(updated.includes('other/image:0.1.1'));
+  assert(updated.includes('otherexample/image:0.1.1'));
+  assert(updated.includes('example/image-tools:0.1.1'));
+  assert(updated.includes('example/image:latest'));
+  assert(updated.includes('Unrelated version 0.1.1'));
+  assert.equal(overviewWithRelease(updated, { ...release, tag_name: 'v0.2.0' }, repository, 'example/image'), updated);
+});
+
 test('does not embed release text and refuses malformed sections or an oversized overview without deleting content', () => {
   const notes = overviewWithRelease('', { ...release, body: 'a'.repeat(13000) }, repository);
   assert(!notes.includes('a'.repeat(100)));
@@ -43,7 +65,7 @@ test('does not embed release text and refuses malformed sections or an oversized
 });
 
 test('reads latest GitHub release and current Docker overview, authenticates with PAT and patches only full_description', async () => {
-  const hub = mockHub();
+  const hub = mockHub({ overview: 'Use a specific release, e.g. 0.1.0:\ndocker pull example/image:0.1.0\n' });
   assert.equal(await publishDockerHubNotes({ ...options, request: hub.request }), true);
   assert.equal(hub.calls.length, 4);
   assert.equal(hub.calls[0].headers.Authorization, 'Bearer github-pat');
@@ -52,7 +74,8 @@ test('reads latest GitHub release and current Docker overview, authenticates wit
   assert.equal(hub.calls[3].headers.Authorization, 'Bearer hub-bearer');
   const body = JSON.parse(hub.calls[3].body);
   assert.deepEqual(Object.keys(body), ['full_description']);
-  assert(body.full_description.startsWith('# Existing overview'));
+  assert(body.full_description.startsWith('Use a specific release, e.g. 0.1.1:'));
+  assert(body.full_description.includes('docker pull example/image:0.1.1'));
   assert(body.full_description.includes('releases/tag/v0.1.1'));
   assert(body.full_description.includes('[Release notes for older versions]'));
   assert(!body.full_description.includes(release.body));

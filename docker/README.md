@@ -47,10 +47,12 @@ The `run` commands are interactive and use the same persistent volume as the ser
 
 ## Run a published image
 
-Set the image explicitly, for example in a local `.env` beside `compose.yaml`. Replace `<version>` below with the desired published version (without a leading `v`):
+Set the image explicitly, for example in a local `.env` beside `compose.yaml`.<br>
+Replace `<namespace>` below with the desired namespace, `johanna1988` for the official image, your own Docker Hub namespace for a self-pushed image.<br>
+Replace `<version>` below with the desired published version (without a leading `v`):
 
 ```dotenv
-VIDEO_VAULT_IMAGE=your-namespace/video-vault:<version>
+VIDEO_VAULT_IMAGE=<namespace>/video-vault:<version>
 VIDEO_VAULT_HTTP_PORT=3210
 ```
 
@@ -65,6 +67,7 @@ docker compose up -d --no-build
 
 For an existing installation, back up first, change the pinned version, run `docker compose pull app` and `docker compose up -d --no-build`. Initialization is not repeated. Custom branding can be copied into `/data/img` and selected with `frontend:init`. This development application has no automatic schema migrations; schema changes may require recreating the database.
 
+## Push manually
 To push manually, first create your Docker Hub repository, then authenticate interactively (credentials must never be build arguments):
 
 ```sh
@@ -99,7 +102,7 @@ In **Actions → Release ZIP and Docker → Run workflow**, select the default b
 4. Creates the Git tag `v<version>` at the exact source commit and a GitHub Release with both files and release notes generated from commits since the latest published release on the source history (including direct pushes). Entries are grouped by commit prefixes such as `feat:`, `fix:` and `docs:`, with a link to each included commit. Commits with `chore:`, `chores:` or `refactor:` prefixes (including scopes) are omitted. For release versions with a major version of at least 1, commits marked with `!` (for example `refactor(core)!:`) are included; for `0.x` releases they remain omitted. Without an earlier release, the same filtering applies to the full history.
 5. Calls **Docker release** explicitly to build and push both CPU variants from that same commit. This explicit call is necessary because a Release created by `GITHUB_TOKEN` does not trigger a separate release-event workflow.
 
-The Docker workflow does not generate a separate changelog or calculate a new version. It builds the same source tag as the GitHub Release, verifies that its version matches both packages and lockfiles, and labels the image with that version and commit. The GitHub Release notes describe both the ZIP and Docker image. After a successful image publication, the workflow adds links to the current stable GitHub Release notes and the Releases page for older versions in a managed section of the Docker Hub overview, preserving the existing description. Retries replace this section instead of duplicating it; older releases and prereleases do not overwrite it. The change lists themselves remain on GitHub. The overview update uses the existing Docker Hub credentials; their owner must also be allowed to edit the repository overview. An API error fails the workflow, but leaves the already published image available. For `Updating Docker Hub overview failed (HTTP 403)`, check the PAT permissions and repository access described above, update the `DOCKERHUB_TOKEN` GitHub secret, and rerun the failed Docker job.
+The Docker workflow does not generate a separate changelog or calculate a new version. It builds the same source tag as the GitHub Release, verifies that its version matches both packages and lockfiles, and labels the image with that version and commit. The GitHub Release notes describe both the ZIP and Docker image. After a successful image publication, the workflow adds links to the current stable GitHub Release notes and the Releases page for older versions in a managed section of the Docker Hub overview, preserving the existing description. The same update sets the version in the “Use a specific release, e.g.” sentence and versioned references to the configured image in the installation examples to the current release version. Retries replace the managed section instead of duplicating it; older releases and prereleases do not overwrite the overview. The change lists themselves remain on GitHub. The overview update uses the existing Docker Hub credentials; their owner must also be allowed to edit the repository overview. An API error fails the workflow, but leaves the already published image available. For `Updating Docker Hub overview failed (HTTP 403)`, check the PAT permissions and repository access described above, update the `DOCKERHUB_TOKEN` GitHub secret, and rerun the failed Docker job.
 
 A stable image receives `<version>` and `v<version>`; the image for GitHub's current latest stable Release also receives `latest`. Pre-releases receive their exact version tags and never `latest`. Rebuilding an older Release does not roll back `latest`.
 

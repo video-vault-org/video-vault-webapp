@@ -5,8 +5,16 @@ import { releaseVersion } from './release-version.mjs';
 const start = '<!-- videovault-release-notes:start -->';
 const end = '<!-- videovault-release-notes:end -->';
 
-/** Keeps the existing repository overview and replaces only our managed release section. */
-const overviewWithRelease = function (overview, release, repository) {
+/** Updates installation example versions and the managed release links, preserving the remaining overview. */
+const overviewWithRelease = function (overview, release, repository, image) {
+  const { version } = releaseVersion(release.tag_name);
+  if (image) {
+    const escapedImage = image.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const semver = 'v?\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?';
+    overview = overview
+      .replace(new RegExp(`(?<![\\w./-])(${escapedImage}:)${semver}(?![\\w.+-])`, 'g'), (_match, prefix) => `${prefix}${version}`)
+      .replace(new RegExp(`(Use a specific release, e\\.g\\. )${semver}(?=:)`, 'g'), (_match, prefix) => `${prefix}${version}`);
+  }
   const url = `https://github.com/${repository}/releases/tag/${release.tag_name}`;
   const section = `${start}\n## Release notes\n\n- [Latest stable release (${release.tag_name})](${url})\n- [Release notes for older versions](https://github.com/${repository}/releases)\n${end}`;
   const from = overview.indexOf(start);
@@ -59,7 +67,7 @@ const publishDockerHubNotes = async function ({ repository, image, tag, username
   const endpoint = `https://hub.docker.com/v2/repositories/${image}`;
   const current = await (await call(endpoint, { headers }, 'Reading Docker Hub overview')).json();
   if (typeof current.full_description !== 'string') throw new Error('Docker Hub returned an invalid overview');
-  const fullDescription = overviewWithRelease(current.full_description, latest, repository);
+  const fullDescription = overviewWithRelease(current.full_description, latest, repository, image);
   if (fullDescription !== current.full_description) {
     await call(endpoint, { method: 'PATCH', headers, body: JSON.stringify({ full_description: fullDescription }) }, 'Updating Docker Hub overview');
   }
