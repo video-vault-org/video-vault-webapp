@@ -34,7 +34,7 @@
     "test:frontend": "npm --prefix frontend test",
     "frontend:init": "node built/lib/initialize-frontend.js",
     "release:zip": "node scripts/package-release.mjs",
-    "test:release": "node --test scripts/release.spec.mjs",
+    "test:release": "node --test scripts/release.spec.mjs scripts/release-notes.spec.mjs scripts/dockerhub-notes.spec.mjs",
     "docker:build": "docker build -t video-vault:local .",
     "security:check": "node scripts/check-security.mjs",
     "test:security": "node --test scripts/security.spec.mjs"

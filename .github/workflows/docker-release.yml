@@ -137,3 +137,23 @@ jobs:
           if [ "$LATEST" = "$RELEASE_TAG" ]; then
             docker buildx imagetools create --tag "$IMAGE:latest" "$IMAGE@$DIGEST"
           fi
+
+      # Use tooling from the workflow revision, including when retrying an older image tag.
+      - name: Check out overview publisher from the workflow revision
+        if: ${{ steps.release.outputs.prerelease == 'false' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-tools
+          sparse-checkout: scripts
+          persist-credentials: false
+
+      - name: Publish release notes links in Docker Hub overview
+        if: ${{ steps.release.outputs.prerelease == 'false' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+          DOCKERHUB_IMAGE: ${{ vars.DOCKERHUB_IMAGE }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: node .release-tools/scripts/dockerhub-notes.mjs

@@ -68,6 +68,15 @@ jobs:
         id: commit
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
+      - name: Generate release notes from commits
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
+          mkdir -p release
+          node scripts/release-notes.mjs "$TAG" "$RUNNER_TEMP/releases.json" release/notes.md
+
       - name: Install locked dependencies
         run: |
           npm ci --ignore-scripts
@@ -101,6 +110,7 @@ jobs:
           path: |
             release/*.zip
             release/*.zip.sha256
+            release/notes.md
           # noinspection UndefinedParamsPresent
           if-no-files-found: error
           retention-days: 7
@@ -141,7 +151,7 @@ jobs:
         run: |
           [[ "$COMMIT" =~ ^[a-f0-9]{40}$ ]] || exit 1
           gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$COMMIT" > /dev/null
-          args=(--repo "$GITHUB_REPOSITORY" --verify-tag --target "$COMMIT" --title "VideoVault $TAG" --generate-notes)
+          args=(--repo "$GITHUB_REPOSITORY" --verify-tag --target "$COMMIT" --title "VideoVault $TAG" --notes-file release/notes.md)
           if [ "$PRERELEASE" = true ]; then
             args+=(--prerelease --latest=false)
           fi
