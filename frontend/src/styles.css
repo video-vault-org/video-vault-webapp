@@ -146,14 +146,14 @@ a {
   flex-direction: column;
 }
 .site-header {
-  height: 96px;
+  min-height: 96px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
   max-width: 1440px;
   width: 100%;
-  padding: 0 4.5%;
+  padding: 1rem 4.5%;
   margin: auto;
   border-bottom: 1px solid var(--line);
 }
@@ -175,7 +175,7 @@ a {
 .site-header nav {
   display: flex;
   align-items: center;
-  gap: 1.5rem;
+  gap: 0.7rem 1.5rem;
   flex-wrap: wrap;
 }
 .theme-select {
@@ -748,7 +748,6 @@ fieldset {
 }
 @media (max-width: 650px) {
   .site-header {
-    height: auto;
     min-height: 80px;
     flex-wrap: wrap;
     padding: 1rem 5%;

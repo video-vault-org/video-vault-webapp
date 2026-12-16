@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type BrowserContext, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { Script } from 'node:vm';
@@ -12,10 +12,37 @@ const login = async function (page: Page, username = 'admin') {
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
 };
 
+const passwordCheckRoute = 'https://api.pwnedpasswords.com/**';
+
+const goOffline = async function (context: BrowserContext) {
+  // Firefox needs request interception disabled to serve offline requests from the service worker.
+  await context.unroute(passwordCheckRoute);
+  await context.setOffline(true);
+};
+
 test.beforeEach(async ({ context }) => {
-  await context.route('https://api.pwnedpasswords.com/**', (route) =>
+  await context.route(passwordCheckRoute, (route) =>
     route.fulfill({ body: 'NONMATCHING:0', contentType: 'text/plain' })
   );
+});
+
+test('header contains all controls when the signed-in navigation wraps', async ({ page }) => {
+  await login(page, 'reader');
+  const header = page.locator('.site-header');
+  for (const language of ['de', 'en']) {
+    if (language === 'en') await header.locator('.language').click();
+    for (const width of [650, 651, 744, 820, 965, 966, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      const fits = await header.evaluate((element) => {
+        const bounds = element.getBoundingClientRect();
+        return Array.from(element.querySelectorAll('button, a, select')).every((control) => {
+          const box = control.getBoundingClientRect();
+          return box.top >= bounds.top && box.bottom <= bounds.bottom && box.left >= bounds.left && box.right <= bounds.right;
+        });
+      });
+      expect(fits, `${language} at ${width}px`).toBe(true);
+    }
+  }
 });
 
 test('real Argon2 unlocks backend keys, ciphertext survives offline reload and locale changes', async ({
@@ -41,7 +68,7 @@ test('real Argon2 unlocks backend keys, ciphertext survives offline reload and l
   await expect(details.locator('dt', { hasText: 'People' })).toBeVisible();
   await expect(details.locator('dt', { hasText: 'Category' })).toBeVisible();
   await details.getByRole('button', { name: 'Close', exact: true }).click();
-  await context.setOffline(true);
+  await goOffline(context);
   await page.reload();
   await page.getByLabel('Password', { exact: true }).fill('VaultTesting123!');
   await page.getByRole('button', { name: 'Unlock', exact: true }).click();
@@ -419,7 +446,7 @@ test('updates cached branding without rebuilding, preserves unrelated caches and
   expect(manifest).toContain('/videovault-logo.png');
   const unchanged = await page.request.post('/__test/images/fm');
   expect((await unchanged.json()).version).toBe(version);
-  await page.context().setOffline(true);
+  await goOffline(context);
   expect(
     await page.evaluate(async () => Array.from(new Uint8Array(await (await fetch('/logo.png')).arrayBuffer())))
   ).toEqual(replacement);
@@ -444,7 +471,7 @@ test('registers a self-contained classic service worker over plain HTTP on local
   expect(() => new Script(source)).not.toThrow();
   expect(source).not.toMatch(/\bimportScripts\s*\(/);
   await expect(page.getByText(/Der Service Worker konnte nicht gestartet werden/)).not.toBeVisible();
-  await page.context().setOffline(true);
+  await goOffline(page.context());
   await page.reload();
   await expect(page.getByRole('button', { name: 'Anmelden', exact: true })).toBeVisible();
   expect(errors).toEqual([]);
