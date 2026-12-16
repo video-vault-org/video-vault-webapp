@@ -1,0 +1,230 @@
+.browse {
+  margin-top: 1.25rem;
+}
+.browse-tools,
+.chips,
+.facet {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+}
+.browse-tools .search {
+  min-width: min(100%, 14rem);
+  height: 46px;
+}
+.browse-tools svg,
+.chips svg {
+  flex: none;
+}
+.browse-tools button,
+.sort-picker,
+.signed-in .preferences :is(select, button) {
+  min-width: 44px;
+  min-height: 44px;
+}
+.sort-picker {
+  display: grid;
+  place-items: center;
+  position: relative;
+  border: 1px solid var(--control-border);
+  border-radius: 7px;
+}
+.sort-picker select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.sort-picker:focus-within {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+}
+.sort-picker:hover,
+.sort-picker.active,
+.browse-tools button:is([aria-expanded='true'], [aria-pressed='true']) {
+  background: var(--green);
+  color: var(--surface);
+}
+.browse .filter-bar {
+  margin-top: 0.8rem;
+  align-items: start;
+}
+.facet {
+  flex: 1 1 11rem;
+  min-width: 0;
+  max-width: 22rem;
+  align-items: end;
+  gap: 0.3rem;
+}
+.facet .field {
+  min-width: 0;
+  max-width: none;
+  flex: 1 1 7rem;
+}
+.facet select {
+  min-width: 0;
+  max-width: 100%;
+}
+.commit-value {
+  padding: 0.6rem;
+  min-width: 42px;
+}
+.chips {
+  margin-top: 0.6rem;
+}
+.chips button:not(.link-button) {
+  border-radius: 2rem;
+  font-size: 0.82rem;
+  padding: 0.45rem 0.8rem;
+  overflow-wrap: anywhere;
+  min-height: 40px;
+}
+.chips .link-button {
+  font-size: 0.85rem;
+  padding: 0.5rem;
+}
+.video-card,
+.card-body {
+  display: flex;
+  flex-direction: column;
+}
+.card-body {
+  flex: 1;
+}
+.card-body .link-button {
+  margin-top: auto;
+  min-height: 44px;
+}
+.card-body .title-link,
+.card-body p {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.card-body .title-link {
+  padding: 0;
+  border: 0;
+  text-align: left;
+  -webkit-line-clamp: 2;
+}
+.card-body .title-link:hover {
+  text-decoration: underline;
+  background: none;
+}
+.card-body p {
+  -webkit-line-clamp: 3;
+  margin: 0.35rem 0 1rem;
+}
+.virtual-grid .card-body {
+  height: 15.5rem;
+  flex: none;
+}
+.virtual-grid {
+  overflow-anchor: none;
+}
+.preview-wrap {
+  position: relative;
+}
+.star,
+.duration {
+  position: absolute;
+  background: rgb(10 22 17 / 78%);
+  color: white;
+}
+.star {
+  right: 0.55rem;
+  top: 0.55rem;
+  border: 0;
+  border-radius: 50%;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+}
+.star:hover:not(:disabled) {
+  background: #142c22;
+}
+.star[aria-pressed='true'] {
+  color: #ffd2b7;
+}
+.duration {
+  bottom: 0.6rem;
+  right: 0.7rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  border-radius: 4px;
+  padding: 0.2rem 0.4rem;
+}
+.play-glyph svg {
+  width: 48px;
+  height: 48px;
+  padding: 13px;
+  border-radius: 50%;
+  background: #10241db3;
+}
+@media (hover: none) {
+  .play-glyph {
+    opacity: 1;
+    background: transparent;
+  }
+  .chips button,
+  .dialog button,
+  .site-footer button {
+    min-height: 44px;
+  }
+}
+.dialog > header {
+  position: sticky;
+  top: -1.8rem;
+  z-index: 3;
+  background: var(--dialog);
+  padding: 0.5rem 0;
+}
+.dialog > header button {
+  min-width: 44px;
+  min-height: 44px;
+}
+@media (max-width: 650px) {
+  .archive {
+    padding-top: 1.2rem;
+  }
+  .archive h1 {
+    font-size: clamp(1.7rem, 7.6vw, 2.3rem);
+  }
+  .page-heading {
+    gap: 0.15rem;
+  }
+  .page-heading .actions {
+    margin: 0.3rem 0;
+  }
+  .page-heading button {
+    padding: 0.6rem 0.7rem;
+    font-size: 0.86rem;
+    min-height: 44px;
+  }
+  .browse {
+    margin-top: 0.65rem;
+  }
+  .browse-tools .search {
+    flex-basis: 100%;
+  }
+  .browse-tools button {
+    padding: 0.55rem 0.8rem;
+  }
+  .browse-tools button:first-of-type {
+    margin-right: auto;
+  }
+  .result-heading {
+    padding-top: 1rem;
+  }
+  .dialog > header {
+    top: -1rem;
+  }
+  .site-footer {
+    flex-wrap: wrap;
+  }
+}

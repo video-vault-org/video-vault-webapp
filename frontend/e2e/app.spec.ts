@@ -56,13 +56,14 @@ test('real Argon2 unlocks backend keys, ciphertext survives offline reload and l
   await login(page, 'reader');
   await expect(page.getByRole('button', { name: /Video hinzufügen/ })).toBeDisabled();
   await expect(page.locator('.tile-preview img').first()).toBeVisible();
-  await page.getByRole('searchbox', { name: 'Personen', exact: true }).fill('Familie');
+  await page.getByRole('button', { name: 'Filter', exact: true }).click();
+  await page.getByLabel('Personen', {exact:true}).fill('Familie');
   await expect(page.locator('.video-card')).toHaveCount(2);
   await page.getByRole('button', { name: 'Zurücksetzen', exact: true }).click();
   await expect(page.locator('.video-card')).toHaveCount(3);
   await page.getByRole('button', { name: 'Sprache wechseln' }).click();
   await expect(page.getByRole('button', { name: /Add video/ })).toBeDisabled();
-  await expect(page.getByRole('searchbox', { name: 'People', exact: true })).toBeVisible();
+  await expect(page.getByLabel('People', {exact:true})).toBeVisible();
   await page.getByRole('button', { name: 'More details', exact: true }).first().click();
   const details = page.getByRole('dialog', { name: 'Ein Sommer am See', exact: true });
   await expect(details.locator('dt', { hasText: 'People' })).toBeVisible();
@@ -257,6 +258,7 @@ test('analyzes local MP4, encrypts upload, changes metadata/files and deletes th
   await expect(page.getByText('Alle Daten an den Browser übertragen.', { exact: false })).not.toBeVisible();
   await page.unrouteAll({ behavior: 'wait' });
 
+  await page.getByRole('button', { name: 'Filter', exact: true }).click();
   await page.getByRole('combobox', { name: 'Kategorie' }).selectOption('Travel');
   await expect(page.locator('.video-card')).toHaveCount(1);
   await page.getByRole('combobox', { name: 'Kategorie' }).selectOption('');
@@ -319,6 +321,7 @@ test('creates an invitation, changes the invited password and can log in with th
 }) => {
   test.setTimeout(90000);
   await login(page);
+  await page.getByRole('button', { name: 'Benutzermenü' }).click();
   await page.getByRole('button', { name: 'Benutzerverwaltung', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Benutzerverwaltung', exact: true });
   await dialog.getByRole('button', { name: 'Nutzer hinzufügen', exact: true }).click();
@@ -387,7 +390,10 @@ test('keeps the mobile archive within the viewport and offers the same account a
   await page.setViewportSize({ width: 390, height: 844 });
   await login(page, 'reader');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByRole('button', { name: 'Benutzermenü' }).click();
   await expect(page.getByRole('button', { name: 'Mein Konto', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: 'Benutzermenü' })).toBeFocused();
   await page.screenshot({ path: '/tmp/vault-mobile.png', fullPage: true, animations: 'disabled' });
 });
 
@@ -520,12 +526,14 @@ test('first sign-in creates wrapped archive keys in the browser and unlocks them
   await page.getByLabel('Benutzername', { exact: true }).fill(profile.username);
   await page.getByLabel('Passwort', { exact: true }).fill('VaultTesting123!');
   await page.getByRole('button', { name: 'Anmelden', exact: true }).click();
+  await page.getByRole('button', { name: 'Benutzermenü' }).click();
   await expect(page.getByRole('button', { name: 'Benutzerverwaltung', exact: true })).toBeVisible();
   expect(initializations).toBe(1);
   const userKey = profile.userKey;
   await page.reload();
   await page.getByLabel('Passwort', { exact: true }).fill('VaultTesting123!');
   await page.getByRole('button', { name: 'Entsperren', exact: true }).click();
+  await page.getByRole('button', { name: 'Benutzermenü' }).click();
   await expect(page.getByRole('button', { name: 'Benutzerverwaltung', exact: true })).toBeVisible();
   expect(initializations).toBe(1);
   expect(profile.userKey).toBe(userKey);
@@ -541,11 +549,13 @@ test('HttpOnly sessions support independent logout and logout everywhere across 
     expect(cookie).toMatchObject({ httpOnly: true, sameSite: 'Strict', secure: false, path: '/' });
     expect(await page.evaluate(() => localStorage.getItem('videovault.token'))).toBeNull();
     expect(Object.keys(JSON.parse((await page.evaluate(() => localStorage.getItem('videovault.session')))!))).toEqual(['expiresAt', 'marker']);
+    await page.getByRole('button', { name: 'Benutzermenü' }).click();
     await page.getByRole('button', { name: 'Abmelden', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Anmelden', exact: true })).toBeVisible();
     await second.getByRole('button', { name: /Aktualisieren/ }).click();
     await expect(second.getByRole('heading', { name: 'Ein Sommer am See', exact: true })).toBeVisible();
     await login(page, 'reader');
+    await page.getByRole('button', { name: 'Benutzermenü' }).click();
     await page.getByRole('button', { name: 'Überall abmelden', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Anmelden', exact: true })).toBeVisible();
     await second.getByRole('button', { name: /Aktualisieren/ }).click();
@@ -558,6 +568,7 @@ test('HttpOnly sessions support independent logout and logout everywhere across 
 
 test('deleting your own account requires the current password and ends the session', async ({ page }) => {
   await login(page, 'deletion-reader');
+  await page.getByRole('button', { name: 'Benutzermenü' }).click();
   await page.getByRole('button', { name: 'Mein Konto', exact: true }).click();
   const account = page.getByRole('dialog', { name: 'Mein Konto', exact: true });
   const password = account.getByLabel('Aktuelles Passwort zum Löschen des Kontos', { exact: true });
@@ -587,6 +598,7 @@ test('session renewal in another tab preserves unlocked playback while logout st
     await second.getByRole('button', { name: /Aktualisieren/ }).click();
     await expect(page.getByRole('heading', { name: 'Ein Sommer am See', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Entsperren', exact: true })).toHaveCount(0);
+    await second.getByRole('button', { name: 'Benutzermenü' }).click();
     await second.getByRole('button', { name: 'Abmelden', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Anmelden', exact: true })).toBeVisible();
     await expect(second.getByRole('button', { name: 'Anmelden', exact: true })).toBeVisible();

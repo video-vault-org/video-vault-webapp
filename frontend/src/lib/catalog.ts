@@ -41,6 +41,19 @@ const sortVideos = function (videos: PlainVideo[], meta: Bootstrap['meta']): Pla
   });
 };
 
+// Only retain normalized text for the lifetime of the unlocked catalog objects.
+const index = new WeakMap<PlainVideo, string>();
+
+const searchText = function (video: PlainVideo) {
+  let text = index.get(video);
+  if (text === undefined) {
+    const values = Object.entries(video.meta).filter(([key]) => !['__duration', '__fingerprint'].includes(key));
+    text = [video.plainTitle, video.plainDescription, ...values.map(([,value]) => String(value))].join(' ').toLocaleLowerCase();
+    index.set(video, text);
+  }
+  return text;
+};
+
 const filterVideos = function (
   videos: PlainVideo[],
   query: string,
@@ -49,9 +62,7 @@ const filterVideos = function (
 ): PlainVideo[] {
   const words = query.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
   return videos.filter((v) => {
-    const search = [v.plainTitle, v.plainDescription, ...Object.values(v.meta).map(String)]
-      .join(' ')
-      .toLocaleLowerCase();
+    const search = searchText(v);
     if (!words.every((w) => search.includes(w))) return false;
     const timestamp = new Date(v.recorded);
     const recordedDay = meta.recorded.withTime
@@ -95,8 +106,8 @@ const formatValue = function (value: unknown, field: Pick<MetaField, 'type'>, la
     const d = new Date(String(value));
     return Number.isNaN(d.getTime())
       ? '—'
-      : new Intl.DateTimeFormat(language, {
-          dateStyle: 'medium',
+      : new Intl.DateTimeFormat(language === 'de' ? 'de-DE' : 'en-GB', {
+          dateStyle: 'long',
           ...(field.type === 'datetime' ? { timeStyle: 'short' } : { timeZone: 'UTC' })
         }).format(d);
   }

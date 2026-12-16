@@ -98,6 +98,7 @@ test('logs in, loads since=0, stores ciphertext only and grays out forbidden act
     'href',
     'https://video-vault.de/'
   );
+  await actor.click(screen.getByRole('button', { name: 'Benutzermenü' }));
   expect(screen.getByRole('link', { name: /Sicherheitsarchitektur/ })).toHaveAttribute(
     'href',
     'https://video-vault.de/de/sicherheit.html'
@@ -168,16 +169,18 @@ test('does not unlock or cache generated keys when initial persistence fails', a
 
 test('searches decrypted content and switches all navigation language', async () => {
   const actor = await login();
-  expect(screen.getByRole('searchbox', { name: 'Personen' })).toBeVisible();
+   await actor.click(screen.getByRole('button', { name: 'Filter' }));
+  expect(screen.getByLabelText('Personen')).toBeVisible();
   await actor.type(screen.getByRole('searchbox', { name: 'Videos durchsuchen' }), 'not found');
   expect(screen.queryByRole('heading', { name: 'A walk' })).not.toBeInTheDocument();
   await actor.click(screen.getByRole('button', { name: 'Zurücksetzen' }));
   expect(await screen.findByRole('heading', { name: 'A walk' })).toBeVisible();
   await actor.click(screen.getByRole('button', { name: 'Sprache wechseln' }));
-  expect(screen.getByRole('searchbox', { name: 'People' })).toBeVisible();
+  expect(screen.getByLabelText('People')).toBeVisible();
   expect(screen.queryByRole('searchbox', { name: 'Personen' })).not.toBeInTheDocument();
   expect(screen.getByText('1 video · stored encrypted')).toBeVisible();
   expect(screen.getByRole('button', { name: /Add video/ })).toBeDisabled();
+  await actor.click(screen.getByRole('button', { name: 'User menu' }));
   expect(screen.getByRole('link', { name: /Security architecture/ })).toHaveAttribute('href', 'https://video-vault.de/en/security.html');
 });
 
@@ -263,6 +266,7 @@ test('worker failure messages acknowledge HTTP localhost support in both languag
 
 test.each([['Abmelden', '/api/logout'], ['Überall abmelden', '/api/logout-everywhere']])('revokes sessions through %s before showing login', async (label, path) => {
   const actor = await login();
+  await actor.click(screen.getByRole('button', { name: 'Benutzermenü' }));
   await actor.click(screen.getByRole('button', { name: label }));
   await screen.findByRole('button', { name: 'Anmelden' });
   expect(calls).toContain(path);
@@ -312,4 +316,16 @@ test('another tab renewing the same session does not lock the archive or trigger
   expect(screen.getByRole('heading', { name: 'A walk' })).toBeVisible();
   expect(calls).not.toContain('/session');
   expect(screen.queryByRole('heading', { name: 'Archiv entsperren' })).not.toBeInTheDocument();
+});
+
+test('keeps favorite ids and sort order local and hides filters initially',async()=>{
+  const actor=await login();
+  expect(screen.getByRole('button',{name:'Filter'})).toHaveAttribute('aria-expanded','false');
+  await actor.click(screen.getByRole('button',{name:'Favorit: A walk'}));
+  await actor.click(screen.getByRole('button',{name:'Favoriten'}));
+  await actor.selectOptions(screen.getByLabelText('Sortierung'),'-title');
+  expect(localStorage.getItem(config.instanceSalt+':u1:favorites')).toBe('["v1"]');
+  expect(localStorage.getItem(config.instanceSalt+':u1:order')).toBe('-title');
+  await actor.click(screen.getByRole('button',{name:'Favorit: A walk'}));
+  expect(screen.getByText('Keine passenden Videos')).toBeVisible();
 });

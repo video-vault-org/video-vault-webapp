@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Header } from './components/Header';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, bootstrap, clearSession, json, SESSION, sessionInfo, sessionValid, logout as logoutSession } from './lib/api';
 import { createKeys, decryptText, loginHash, passwordAttributes, unlock, verify } from './lib/crypto';
 import { get, removePrefix, emptyCatalog, mergeCatalog, saveCatalog, type Catalog } from './lib/cache';
-import { excerpt, filterVideos, formatValue, sortVideos } from './lib/catalog';
+import { Gallery, useFavorites } from './components/Gallery';
+import { Icon } from './components/Icon';
 import { clearMedia, installMediaBridge } from './lib/mediaBridge';
 import { readInvitation, type Invitation } from './lib/password';
 import type { Bootstrap, Keys, PlainVideo, User, Video } from './lib/types';
@@ -168,6 +170,7 @@ const Vault = function ({
   user,
   keys,
   config,
+  signOut,
   refreshConfig,
   updated,
   logout
@@ -175,6 +178,7 @@ const Vault = function ({
   user: User;
   keys: Keys;
   config: Bootstrap;
+  signOut: (everywhere: boolean) => Promise<void>;
   refreshConfig: () => Promise<void>;
   updated: () => Promise<void>;
   logout: () => void;
@@ -187,9 +191,8 @@ const Vault = function ({
     [form, setForm] = useState<PlainVideo | 'new'>(),
     [account, setAccount] = useState(false),
     [admin, setAdmin] = useState(false),
-    [query, setQuery] = useState(''),
-    [filters, setFilters] = useState<Record<string, string>>({}),
     [offline, setOffline] = useState(!navigator.onLine),
+    [synced, setSynced] = useState(() => localStorage.getItem(namespace + 'synced')),
     [ready, setReady] = useState(false);
   const active = useRef(true),
     syncing = useRef(false);
@@ -235,6 +238,9 @@ const Vault = function ({
             setForm((old) =>
               old && old !== 'new' && !plain.some((video) => video.videoId === old.videoId) ? undefined : old
             );
+            const now = new Date().toISOString();
+            localStorage.setItem(namespace + 'synced', now);
+            setSynced(now);
             setOffline(false);
           }
         } catch (error) {
@@ -269,12 +275,26 @@ const Vault = function ({
     };
   }, [namespace, keys]);
 
-  const filtered = useMemo(
-    () => sortVideos(filterVideos(videos, query, filters, config.meta), config.meta),
-    [videos, query, filters, config.meta]
-  );
+  const {favorites, toggle} = useFavorites(namespace);
   return (
     <>
+      <Header title={config.app.title} name={user.displayName} username={user.username} signOut={<>
+        <hr />
+        <button disabled={task.pending} onClick={() => void task.run(() => signOut(false))}>{t('Abmelden', 'Sign out')}</button>
+        <button disabled={task.pending} onClick={() => void task.run(() => signOut(true))}>{t('Überall abmelden', 'Sign out everywhere')}</button>
+      </>}>
+          <button onClick={() => setAccount(true)}>{t('Mein Konto', 'My account')}</button>
+          <button disabled={!user.admin || offline} onClick={() => setAdmin(true)}>
+            {t('Benutzerverwaltung', 'User management')}
+          </button>
+          <button
+            onClick={() => void task.run(refreshConfig)}
+            disabled={task.pending || offline}
+            title={t('Aktuelle Einstellungen für Titel, Logos, Meta-Felder, Filter und Sortierung vom Server laden', 'Load the latest settings for the title, logos, metadata fields, filters and sorting from the server')}
+          >
+            {t('Anzeige-Einstellungen aktualisieren', 'Refresh display settings')}
+          </button>
+      </Header>
       <main className="archive">
         <div className="page-heading">
           <div>
@@ -287,172 +307,29 @@ const Vault = function ({
                 : t('Videos · verschlüsselt gespeichert', 'videos · stored encrypted')}{' '}
               {offline && <span className="offline-badge">{t('Offline-Katalog', 'Offline catalog')}</span>}
             </p>
+            {synced && <small className="muted">{t('Zuletzt synchronisiert', 'Last synced')} · {new Date(synced).toLocaleString(language === 'de' ? 'de-DE' : 'en-GB',{dateStyle:'short',timeStyle:'short'})}</small>}
           </div>
           <div className="actions">
             <button disabled={task.pending} onClick={() => void synchronize()}>
-              ↻ {t('Aktualisieren', 'Refresh')}
+              <Icon name="refresh"/> {t('Aktualisieren', 'Refresh')}
             </button>
             <button className="primary" disabled={!user.editor || offline} onClick={() => setForm('new')}>
-              ＋ {t('Video hinzufügen', 'Add video')}
+              <Icon name="add"/> {t('Video hinzufügen', 'Add video')}
             </button>
           </div>
         </div>
-        <nav className="archive-nav">
-          <button onClick={() => setAccount(true)}>{t('Mein Konto', 'My account')}</button>
-          <button disabled={!user.admin || offline} onClick={() => setAdmin(true)}>
-            {t('Benutzerverwaltung', 'User management')}
-          </button>
-          <span className="nav-spacer" />
-          <button
-            onClick={() => void task.run(refreshConfig)}
-            disabled={task.pending || offline}
-            title={t('Aktuelle Einstellungen für Titel, Logos, Meta-Felder, Filter und Sortierung vom Server laden', 'Load the latest settings for the title, logos, metadata fields, filters and sorting from the server')}
-          >
-            {t('Anzeige-Einstellungen aktualisieren', 'Refresh display settings')}
-          </button>
-        </nav>
-        <section className="filter-bar" aria-label={t('Suche und Filter', 'Search and filters')}>
-          <label className="search">
-            <span>⌕</span>
-            <input
-              type="search"
-              aria-label={t('Videos durchsuchen', 'Search videos')}
-              placeholder={t('In deinem Archiv suchen …', 'Search your archive …')}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-          </label>
-          {config.meta.recorded.useAsFilter && (
-            <>
-              <Field label={t('Aufgezeichnet ab', 'Recorded from')}>
-                <input
-                  type="date"
-                  value={filters.recordedFrom ?? ''}
-                  onChange={(e) => setFilters({ ...filters, recordedFrom: e.target.value })}
-                />
-              </Field>
-              <Field label={t('bis', 'to')}>
-                <input
-                  type="date"
-                  value={filters.recordedTo ?? ''}
-                  onChange={(e) => setFilters({ ...filters, recordedTo: e.target.value })}
-                />
-              </Field>
-            </>
-          )}
-          {config.meta.fields
-            .filter((f) => f.useAsFilter)
-            .map((f) => (
-              <Field key={f.key} label={f.name[language]}>
-                {f.options ? (
-                  <select
-                    value={filters[`meta:${f.key}`] ?? ''}
-                    onChange={(event) => setFilters({ ...filters, [`meta:${f.key}`]: event.target.value })}
-                  >
-                    <option value="">{t('Alle', 'All')}</option>
-                    {f.options.map((option) => (
-                      <option key={option} value={option}>
-                        {option}
-                      </option>
-                    ))}
-                  </select>
-                ) : f.type === 'boolean' ? (
-                  <select
-                    value={filters[`meta:${f.key}`] ?? ''}
-                    onChange={(e) => setFilters({ ...filters, [`meta:${f.key}`]: e.target.value })}
-                  >
-                    <option value="">{t('Alle', 'All')}</option>
-                    <option value="true">{t('Ja', 'Yes')}</option>
-                    <option value="false">{t('Nein', 'No')}</option>
-                  </select>
-                ) : (
-                  <input
-                    type={
-                      f.type === 'number'
-                        ? 'number'
-                        : f.type === 'date'
-                          ? 'date'
-                          : f.type === 'datetime'
-                            ? 'datetime-local'
-                            : 'search'
-                    }
-                    step="any"
-                    value={filters[`meta:${f.key}`] ?? ''}
-                    onChange={(e) => setFilters({ ...filters, [`meta:${f.key}`]: e.target.value })}
-                  />
-                )}
-              </Field>
-            ))}
-          <button
-            className="link-button"
-            onClick={() => {
-              setQuery('');
-              setFilters({});
-            }}
-          >
-            {t('Zurücksetzen', 'Reset')}
-          </button>
-        </section>
+
+        <Gallery videos={videos} namespace={namespace} meta={config.meta} favorites={favorites} toggle={toggle}
+          ready={ready} canAdd={user.editor && !offline}
+          open={(v) => setSelected(v)}
+          thumbnail={v => <Thumbnail video={v} keys={keys} namespace={namespace} />}>
         <ErrorMessage text={task.error} />
         {task.pending && (
           <p role="status" className="muted">
             {t('Archiv wird synchronisiert …', 'Syncing archive …')}
           </p>
         )}
-        <div className="result-heading">
-          <span>{t('ALLE AUFNAHMEN', 'ALL RECORDINGS')}</span>
-          <span>
-            {filtered.length} / {videos.length}
-          </span>
-        </div>
-        <section className="video-grid">
-          {filtered.map((v, index) => (
-            <article
-              className="video-card"
-              key={v.videoId}
-              style={{ animationDelay: `${Math.min(index, 8) * 35}ms` }}
-            >
-              <button
-                className="tile-preview"
-                onClick={() => setSelected(v)}
-                aria-label={`${t('Abspielen', 'Play')}: ${v.plainTitle}`}
-              >
-                <Thumbnail video={v} keys={keys} namespace={namespace} />
-                <span className="play-glyph">▶</span>
-              </button>
-              <div className="card-body">
-                <small className="recorded">
-                  {formatValue(
-                    v.recorded,
-                    { type: config.meta.recorded.withTime ? 'datetime' : 'date' },
-                    language
-                  )}
-                </small>
-                <h2>{v.plainTitle}</h2>
-                <p>{excerpt(v.plainDescription)}</p>
-                <button className="link-button" onClick={() => setSelected(v)}>
-                  {t('Mehr Details', 'More details')} <span aria-hidden="true">↗</span>
-                </button>
-              </div>
-            </article>
-          ))}
-        </section>
-        {ready && !filtered.length && (
-          <div className="empty">
-            <span>◇</span>
-            <h2>
-              {videos.length
-                ? t('Keine passenden Videos', 'No matching videos')
-                : t('Platz für deine Erinnerungen.', 'Room for your memories.')}
-            </h2>
-            <p>
-              {t(
-                'Ändere die Filter oder füge ein erstes Video hinzu.',
-                'Change the filters or add your first video.'
-              )}
-            </p>
-          </div>
-        )}
+        </Gallery>
       </main>
       {selected && (
         <VideoOverlay
@@ -616,7 +493,7 @@ const Application = function () {
 
   return (
     <div className="app-shell">
-      <header className="site-header">
+      {(!session || forced) && <header className="site-header">
         <a
           className="brand"
           href="/"
@@ -644,7 +521,7 @@ const Application = function () {
             <button disabled={task.pending} onClick={() => void task.run(() => logoutSession(true))}>{t('Überall abmelden', 'Sign out everywhere')}</button>
           </>}
         </nav>
-      </header>
+      </header>}
       <DownloadCancellationToast />
       {passwordWarning && (
         <p className="notice warning" role="status">
@@ -701,6 +578,7 @@ const Application = function () {
             keys={session.keys}
             config={config}
             updated={updated}
+            signOut={logoutSession}
             refreshConfig={async () => {
               const fresh = await bootstrap(true);
               setConfig(fresh);
