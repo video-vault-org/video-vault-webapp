@@ -1,7 +1,8 @@
 import { CHUNK, WRAPPED, STRIDE, bytes, concat, layout, decryptChunk, unwrapFile } from './crypto';
 import { request } from './api';
 import { range } from './byteRange';
-import { transferEnd } from './transferSizing';
+import { offlineManifest, offlinePacket, type OfflineManifest } from './cache';
+import { TRANSFER_CHUNKS, transferEnd } from './transferSizing';
 import { DownloadError } from './downloadErrors';
 import type { Keys, Video } from './types';
 
@@ -16,11 +17,11 @@ const cipherRange = function (from: number, to: number, size: number) {
   };
 };
 
-const openMedia = async function (video: Video, keys: Keys) {
+const remoteCipher = async function (video: Video, signal?: AbortSignal) {
   const path = `/api/video/file/${encodeURIComponent(video.videoId)}`;
-  const head = await request(path, { method: 'HEAD' }),
+  const head = await request(path, { method: 'HEAD', signal }),
     size = Number(head.headers.get('Content-Length'));
-  const info = layout(size);
+  layout(size);
 
   const initialTransferId = head.headers.get('X-Video-Transfer');
   if (!initialTransferId) throw new Error('transfer');
@@ -44,7 +45,48 @@ const openMedia = async function (video: Video, keys: Keys) {
     return data;
   };
 
-  const fileKey = await unwrapFile(await read(0, 39), keys);
+  return {
+    size,
+    read,
+    /** Rechecks the session and video, renews session expiry and authorizes subsequent download ranges. */
+    async renewTransfer() {
+      const response = await request(path, { method: 'HEAD' });
+      const next = response.headers.get('X-Video-Transfer');
+      if (!next || Number(response.headers.get('Content-Length')) !== size) throw new Error('transfer');
+      transferId = next;
+    }
+  };
+};
+
+const localCipher = function (namespace: string, manifest: OfflineManifest) {
+  const block = TRANSFER_CHUNKS * STRIDE;
+  return {
+    size: manifest.size,
+    renewTransfer: async () => {},
+
+    async read(from: number, to: number, signal?: AbortSignal) {
+      if (from === 0 && to === WRAPPED - 1) return manifest.header;
+      const data = new Uint8Array(to - from + 1);
+      for (let cursor = from; cursor <= to; ) {
+        signal?.throwIfAborted();
+        const index = Math.floor((cursor - WRAPPED) / block);
+        const part = await offlinePacket(namespace, manifest, index);
+        const offset = (cursor - WRAPPED) % block;
+        const count = Math.min(part.length - offset, to - cursor + 1);
+        if (count <= 0) throw new DownloadError('response', 'length');
+        data.set(part.subarray(offset, offset + count), cursor - from);
+        cursor += count;
+      }
+      return data;
+    }
+  };
+};
+
+const openMedia = async function (video: Video, keys: Keys, namespace?: string) {
+  const cached = namespace ? await offlineManifest(namespace, video) : undefined;
+  const { size, read, renewTransfer } = cached && namespace ? localCipher(namespace, cached) : await remoteCipher(video);
+  const info = layout(size);
+  const fileKey = await unwrapFile(await read(0, WRAPPED - 1), keys);
   const streams = new Map<string, { controller: AbortController; pending?: { from: number; to: number; data: Promise<Uint8Array> } }>();
 
   const cancel = function (streamId: string) {
@@ -55,13 +97,7 @@ const openMedia = async function (video: Video, keys: Keys) {
   return {
     cancel,
 
-    /** Rechecks the session and video, renews session expiry and authorizes subsequent download ranges. */
-    async renewTransfer() {
-      const response = await request(path, { method: 'HEAD' });
-      const next = response.headers.get('X-Video-Transfer');
-      if (!next || Number(response.headers.get('Content-Length')) !== size) throw new Error('transfer');
-      transferId = next;
-    },
+    renewTransfer,
 
     dispose() {
       for (const id of streams.keys()) cancel(id);
@@ -105,4 +141,4 @@ const openMedia = async function (video: Video, keys: Keys) {
   };
 };
 
-export { range, cipherRange, openMedia };
+export { remoteCipher, range, cipherRange, openMedia };

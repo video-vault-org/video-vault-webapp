@@ -93,3 +93,18 @@ test('dropdown filters match complete options for single and multiple metadata v
     'multiple'
   ]);
 });
+
+test('offers matching catalog values for multi-line fields and preserves prior selections', async () => {
+  const onChange = vi.fn();
+  render(
+    <MetadataFields
+      fields={config.meta.fields}
+      videos={[video, video]}
+      value={{ people: ['Ada', 'bo'] }}
+      onChange={onChange}
+    />
+  );
+  expect(screen.queryByRole('button', { name: 'Ada' })).not.toBeInTheDocument();
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Bob' }));
+  expect(validateMetadata(config.meta.fields, onChange.mock.lastCall![0])).toEqual({ people: ['Ada', 'Bob'] });
+});

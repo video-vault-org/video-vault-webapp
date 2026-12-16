@@ -170,6 +170,34 @@ describe('Fastify backend', () => {
     await rm(root, { recursive: true, force: true });
   });
 
+  test('watch parties authenticate viewers, bind links to one video and share controls until everyone leaves', async () => {
+    const clientId = '971bc208-9250-4dd7-8abc-05841591a802';
+    const payload = { videoId: 'v1', clientId };
+    const call = (role: Role, data: object) => app.inject({ method: 'POST', url: '/api/room', headers: headers(role), payload: { ...payload, ...data } });
+    expect((await app.inject({ method: 'POST', url: '/api/room', payload })).statusCode).toBe(401);
+    expect((await app.inject({ method: 'POST', url: '/api/room', headers: { Cookie: headers().Cookie }, payload })).statusCode).toBe(403);
+    expect((await call('reader', { videoId: 'unknown' })).statusCode).toBe(404);
+    expect((await call('reader', { playback: { playing: false, position: -1 } })).statusCode).toBe(400);
+    const created = await call('reader', { playback: { playing: false, position: 15 } });
+    expect(created.statusCode).toBe(200);
+    const { roomId } = created.json();
+    expect(created.json()).toMatchObject({ roomId: expect.any(String), playing: false, position: 15, members: ['reader'] });
+    expect((await call('editor', { roomId, videoId: 'other' })).statusCode).toBe(404);
+    const joined = await call('editor', { roomId });
+    expect(joined.json()).toMatchObject({ roomId, position: 15, members: ['reader', 'editor'] });
+    const waiting = call('reader', { roomId, revision: joined.json().revision }).then((response) => response.json());
+    const changed = await call('editor', { roomId, playback: { playing: true, position: 27 } });
+    expect(changed.json().playing).toBe(true);
+    const update = await waiting;
+    expect(update.position).toBeGreaterThanOrEqual(27);
+    expect(update.playing).toBe(true);
+    await call('reader', { roomId, playback: { playing: false, position: 32 } });
+    expect((await call('editor', { roomId })).json()).toMatchObject({ playing: false, position: 32 });
+    expect((await call('reader', { roomId, leave: true })).statusCode).toBe(204);
+    expect((await call('editor', { roomId, leave: true })).statusCode).toBe(204);
+    expect((await call('reader', { roomId })).statusCode).toBe(404);
+  });
+
   test.each(protectedRoutes)('%s %s enforces its documented access policy', async (method, path, access, body, success) => {
     await request(app.server)[method](path).send(body).expect(401);
     // Own-comment routes use only the logged-in user's identity; other users receive 404.
@@ -220,6 +248,33 @@ describe('Fastify backend', () => {
       .send({ ...change, ...values })
       .expect(404);
     expect(await db.findOneVideoByVideoId({ videoId: 'missing' })).toBeNull();
+  });
+
+  test('bounds parallel logins and releases capacity after failures without blocking other requests', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const login = jest.spyOn(auth, 'login').mockImplementation(async () => {
+      await gate;
+      return null;
+    });
+    const submit = async function () {
+      return app.inject({ method: 'POST', url: '/login', headers: headers(), payload: { username: 'reader', loginHash } });
+    };
+
+    const requests = Array.from({ length: 5 }, submit);
+    try {
+      const rejected = await Promise.race(requests);
+      expect(rejected.statusCode).toBe(429);
+      expect(rejected.headers['retry-after']).toBe('1');
+      expect(login).toHaveBeenCalledTimes(4);
+      expect((await app.inject({ method: 'GET', url: '/bootstrap' })).statusCode).toBe(200);
+    } finally {
+      release();
+    }
+    expect((await Promise.all(requests)).filter((result) => result.statusCode === 401)).toHaveLength(4);
+    expect((await submit()).statusCode).toBe(401);
   });
 
   test('login is public, sets a usable session cookie and never returns credentials', async () => {

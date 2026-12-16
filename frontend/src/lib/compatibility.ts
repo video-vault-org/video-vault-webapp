@@ -10,6 +10,7 @@ interface MediaReport {
   level: string;
   issues: string[];
   mime: string;
+  duration?: number;
 }
 
 const assess = function (tracks: Record<string, unknown>[]): MediaReport {
@@ -39,6 +40,7 @@ const assess = function (tracks: Record<string, unknown>[]): MediaReport {
   if (videos.length > 1) issues.push('tracks');
   const broad = mp4 && avc && !issues.length;
   return {
+    duration: Number(general.Duration ?? v.Duration) || undefined,
     support: !videos.length
       ? 'unknown'
       : broad

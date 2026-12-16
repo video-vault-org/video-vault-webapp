@@ -6,16 +6,26 @@ import { Compatibility } from './Compatibility';
 import { inspect, type MediaReport } from '../lib/compatibility';
 import { encryptText, sign, verify } from '../lib/crypto';
 import { json } from '../lib/api';
-import { uploadFiles } from '../lib/uploadFiles';
+import { type UploadProgress as Progress } from '../lib/uploadFiles';
+import { createVideo, uploadMedia, mediaMetadata, DuplicateVideo } from '../lib/videoUpload';
+import { forgetUpload } from '../lib/uploadResume';
+import { FramePicker } from './FramePicker';
+import { UploadProgress, totalSize, useLeaveWarning } from './UploadProgress';
 
 const VideoForm = function ({
   existing,
+  videos,
+  namespace,
+  filesOnly = false,
   config,
   keys,
   close,
   saved
 }: {
   existing?: PlainVideo;
+  videos: PlainVideo[];
+  namespace: string;
+  filesOnly?: boolean;
   config: Bootstrap;
   keys: Keys;
   close: () => void;
@@ -38,7 +48,33 @@ const VideoForm = function ({
     [thumbnail, setThumbnail] = useState<File>(),
     [report, setReport] = useState<MediaReport>(),
     [analysis, setAnalysis] = useState(false),
-    [progress, setProgress] = useState('');
+    [progress, setProgress] = useState<Progress>(),
+    [fromVideo, setFromVideo] = useState(false);
+  const started = useRef(0);
+  const thumbnailInput = useRef<HTMLInputElement>(null);
+  const dirty = Boolean(
+    video ||
+      thumbnail ||
+      title !== (existing?.plainTitle ?? '') ||
+      description !== (existing?.plainDescription ?? '') ||
+      recorded !== initialRecorded ||
+      JSON.stringify(meta) !== JSON.stringify(existing?.meta ?? {})
+  );
+  useLeaveWarning(dirty || task.pending);
+
+  const requestClose = function () {
+    if (
+      (!dirty && !task.pending) ||
+      confirm(
+        t(
+          'Änderungen verwerfen und laufende Übertragung unterbrechen?',
+          'Discard changes and interrupt any active transfer?'
+        )
+      )
+    )
+      close();
+  };
+
   const selection = useRef(0);
   const transfer = useRef<AbortController | undefined>(undefined);
 
@@ -50,6 +86,10 @@ const VideoForm = function ({
   const selected = async function (file: File | undefined) {
     const version = ++selection.current;
     setVideo(file);
+    if (fromVideo) {
+      setThumbnail(undefined);
+      setFromVideo(false);
+    }
     setReport(undefined);
     if (!file) {
       setAnalysis(false);
@@ -72,101 +112,103 @@ const VideoForm = function ({
   };
 
   const submit = async function () {
-    await task.run(async () => {
-      const videoId = existing?.videoId ?? crypto.randomUUID();
-      let state: Video = existing
-        ? await json<Video>(`/api/video/find/${videoId}`)
-        : {
-            videoId,
-            title: '',
-            description: '',
-            meta: {},
-            videoMimeType: '',
-            thumbnailMimeType: '',
-            recorded: new Date(recorded).toISOString(),
-            lastModified: new Date().toISOString(),
-            hmac: '',
-            deleted: false
-          };
-      if (existing) await verify(state, keys);
-      const metadata = validateMetadata(config.meta.fields, meta);
-
-      const touch = () => {
-        state.lastModified = new Date().toISOString();
-      };
-
-      if (video || thumbnail) {
-        const files: { kind: 'video' | 'thumbnail'; file: File }[] = [];
-        if (video) files.push({ kind: 'video', file: video });
-        if (thumbnail) files.push({ kind: 'thumbnail', file: thumbnail });
-        const controller = new AbortController();
-        transfer.current = controller;
-        try {
-          await uploadFiles({
-            videoId,
-            files,
-            key: keys.encryption,
-            signal: controller.signal,
-            onProgress: ({ encrypted, uploaded }) => setProgress(
-              `${t('Verschlüsseln', 'Encrypting')}: ${Math.floor(encrypted * 100)}% · ${t('Hochladen', 'Uploading')}: ${Math.floor(uploaded * 100)}%`
-            )
-          });
-        } finally {
-          transfer.current = undefined;
-        }
-        setProgress(t('Speichern …', 'Saving …'));
-        state.videoMimeType = video ? report?.mime || video.type || 'application/octet-stream' : state.videoMimeType;
-        state.thumbnailMimeType = thumbnail ? thumbnail.type || 'image/jpeg' : state.thumbnailMimeType;
-        if (existing) {
-          touch();
-          state.hmac = await sign(state, keys);
-          await json(
-            `/api/video/change/files/${videoId}`,
-            {
-              ...(video ? { videoMimeType: state.videoMimeType } : {}),
-              ...(thumbnail ? { thumbnailMimeType: state.thumbnailMimeType } : {}),
-              lastModified: state.lastModified,
-              hmac: state.hmac
-            },
-            'PATCH'
-          );
-        }
+    const controller = new AbortController();
+    const { signal } = controller;
+    transfer.current = controller;
+    const input = {
+      keys,
+      videos,
+      namespace,
+      signal,
+      report,
+      confirmDuplicate: (name: string) =>
+        confirm(t(`Bereits vorhanden: „${name}“. Trotzdem hochladen?`, `Already present: “${name}”. Upload anyway?`)),
+      onProgress: (next: Progress) => {
+        if (!next.encrypted) started.current = performance.now();
+        setProgress(next);
       }
-      if (!existing) {
-        state.title = await encryptText(title, 'title', videoId, keys);
-        state.description = await encryptText(description, 'description', videoId, keys);
-        state.meta = metadata;
-        touch();
-        state.hmac = await sign(state, keys);
-        await json('/api/video/submit', state);
-      } else {
-        const changes: [string, string, unknown][] = [];
-        if (title !== existing.plainTitle)
-          changes.push(['title', 'title', await encryptText(title, 'title', videoId, keys)]);
-        if (description !== existing.plainDescription)
-          changes.push(['description', 'description', await encryptText(description, 'description', videoId, keys)]);
-        if (JSON.stringify(metadata) !== JSON.stringify(existing.meta)) changes.push(['metadata', 'meta', metadata]);
-        const date = new Date(recorded).toISOString();
-        if (recorded !== initialRecorded) changes.push(['recorded', 'recorded', date]);
-        for (const [route, property, value] of changes) {
-          state = { ...state, [property]: value };
-          touch();
-          state.hmac = await sign(state, keys);
-          await json(
-            `/api/video/change/${route}/${videoId}`,
-            { [route]: value, lastModified: state.lastModified, hmac: state.hmac },
-            'PATCH'
+    };
+    let declined = false;
+    await task.run(async () => {
+      const metadata = filesOnly && existing ? { ...existing.meta } : validateMetadata(config.meta.fields, meta);
+      try {
+        if (!existing) {
+          if (!video || !thumbnail) throw new Error('Missing media');
+          await createVideo(
+            { title, description, recorded: new Date(recorded).toISOString(), meta: metadata, video, thumbnail },
+            input
           );
+        } else {
+          const videoId = existing.videoId;
+          let state = await json<Video>(`/api/video/find/${videoId}`);
+          await verify(state, keys);
+          if (state.hmac !== existing.hmac) throw new Error('Video changed');
+          const changes: [string, string, unknown][] = [];
+          if (video || thumbnail) {
+            const files: { kind: 'video' | 'thumbnail'; file: File }[] = [];
+            if (video) files.push({ kind: 'video', file: video });
+            if (thumbnail) files.push({ kind: 'thumbnail', file: thumbnail });
+            const { session, hash } = await uploadMedia(files, input, videoId);
+            if (video) state.videoMimeType = report?.mime || video.type || 'application/octet-stream';
+            if (thumbnail) state.thumbnailMimeType = thumbnail.type || 'image/jpeg';
+            state.lastModified = new Date().toISOString();
+            state.hmac = await sign(state, keys);
+            await json(
+              `/api/video/change/files/${videoId}`,
+              {
+                ...(video ? { videoMimeType: state.videoMimeType } : {}),
+                ...(thumbnail ? { thumbnailMimeType: state.thumbnailMimeType } : {}),
+                lastModified: state.lastModified,
+                hmac: state.hmac
+              },
+              'PATCH'
+            );
+            await forgetUpload(session);
+            if (hash) changes.push(['metadata', 'meta', mediaMetadata(metadata, hash, report)]);
+          }
+          if (!video && JSON.stringify(metadata) !== JSON.stringify(existing.meta))
+            changes.push(['metadata', 'meta', metadata]);
+          if (title !== existing.plainTitle)
+            changes.push(['title', 'title', await encryptText(title, 'title', videoId, keys)]);
+          if (description !== existing.plainDescription)
+            changes.push(['description', 'description', await encryptText(description, 'description', videoId, keys)]);
+          if (recorded !== initialRecorded) changes.push(['recorded', 'recorded', new Date(recorded).toISOString()]);
+          for (const [route, property, value] of changes) {
+            state = { ...state, [property]: value, lastModified: new Date().toISOString() };
+            state.hmac = await sign(state, keys);
+            await json(
+              `/api/video/change/${route}/${videoId}`,
+              { [route]: value, lastModified: state.lastModified, hmac: state.hmac },
+              'PATCH'
+            );
+          }
         }
+      } catch (error) {
+        if (error instanceof DuplicateVideo) {
+          declined = true;
+          return;
+        }
+        throw error;
       }
       await saved();
       close();
     });
-    setProgress('');
+    if (signal.aborted || declined) task.setError('');
+    transfer.current = undefined;
+    setProgress(undefined);
   };
 
   return (
-    <Dialog title={existing ? t('Video bearbeiten', 'Edit video') : t('Video hinzufügen', 'Add video')} close={close}>
+    <Dialog
+      title={
+        filesOnly
+          ? t('Dateien ersetzen', 'Replace files')
+          : existing
+            ? t('Video bearbeiten', 'Edit video')
+            : t('Video hinzufügen', 'Add video')
+      }
+      close={requestClose}
+    >
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -174,29 +216,33 @@ const VideoForm = function ({
         }}
       >
         <fieldset disabled={task.pending}>
-          <div className="form-grid">
-            <Field label={t('Titel', 'Title')}>
-              <input required value={title} maxLength={512} onChange={(e) => setTitle(e.target.value)} />
-            </Field>
-            <Field label={t('Aufgezeichnet', 'Recorded')}>
-              <input
-                required
-                type={config.meta.recorded.withTime ? 'datetime-local' : 'date'}
-                step={config.meta.recorded.withTime ? '1' : undefined}
-                value={recorded}
-                onChange={(e) => setRecorded(e.target.value)}
-              />
-            </Field>
-          </div>
-          <Field label={t('Beschreibung', 'Description')}>
-            <textarea
-              value={description}
-              maxLength={200000}
-              rows={4}
-              onChange={(e) => setDescription(e.target.value)}
-            />
-          </Field>
-          <MetadataFields fields={config.meta.fields} value={meta} onChange={setMeta} />
+          {!filesOnly && (
+            <>
+              <div className="form-grid">
+                <Field label={t('Titel', 'Title')}>
+                  <input required value={title} maxLength={512} onChange={(e) => setTitle(e.target.value)} />
+                </Field>
+                <Field label={t('Aufgezeichnet', 'Recorded')}>
+                  <input
+                    required
+                    type={config.meta.recorded.withTime ? 'datetime-local' : 'date'}
+                    step={config.meta.recorded.withTime ? '1' : undefined}
+                    value={recorded}
+                    onChange={(e) => setRecorded(e.target.value)}
+                  />
+                </Field>
+              </div>
+              <Field label={t('Beschreibung', 'Description')}>
+                <textarea
+                  value={description}
+                  maxLength={200000}
+                  rows={4}
+                  onChange={(e) => setDescription(e.target.value)}
+                />
+              </Field>
+              <MetadataFields fields={config.meta.fields} value={meta} onChange={setMeta} videos={videos} />
+            </>
+          )}
           <div className="form-grid">
             <div>
               <Field
@@ -232,9 +278,13 @@ const VideoForm = function ({
                 <input
                   type="file"
                   accept="image/*"
-                  required={!existing}
+                  ref={thumbnailInput}
+                  required={!existing && !thumbnail}
                   aria-describedby={thumbnailHintId}
-                  onChange={(e) => setThumbnail(e.target.files?.[0])}
+                  onChange={(e) => {
+                    setThumbnail(e.target.files?.[0]);
+                    setFromVideo(false);
+                  }}
                 />
               </Field>
               <small id={thumbnailHintId} className="muted">
@@ -245,6 +295,17 @@ const VideoForm = function ({
               </small>
             </div>
           </div>
+          {video && (
+            <FramePicker
+              file={video}
+              selected={thumbnail}
+              onSelect={(frame) => {
+                if (thumbnailInput.current) thumbnailInput.current.value = '';
+                setThumbnail(frame);
+                setFromVideo(true);
+              }}
+            />
+          )}
           {analysis && (
             <p role="status">{t('Container und Codecs werden geprüft …', 'Checking container and codecs …')}</p>
           )}
@@ -256,11 +317,27 @@ const VideoForm = function ({
             )}
           </p>
           <ErrorMessage text={task.error} />
-          {progress && <p role="status">{progress}</p>}
-          <button className="primary" disabled={analysis || task.pending}>
+          {progress && (
+            <UploadProgress progress={progress} total={totalSize(video, thumbnail)} start={started.current} />
+          )}
+          <button className="primary" disabled={analysis || task.pending || (filesOnly && !video && !thumbnail)}>
             {task.pending ? t('Speichern …', 'Saving …') : t('Speichern', 'Save')}
           </button>
         </fieldset>
+        {task.pending &&
+          transfer.current &&
+          !transfer.current.signal.aborted &&
+          (!progress || progress.uploaded < 1) && (
+            <button type="button" onClick={() => transfer.current?.abort()}>
+              {t('Upload unterbrechen', 'Pause upload')}
+            </button>
+          )}
+        <p className="muted">
+          {t(
+            'Zum Fortsetzen dieselben Dateien auf diesem Gerät erneut auswählen. Solange die temporären Dateien vorliegen, bleiben bestätigte Pakete erhalten.',
+            'To resume, select the same files again on this device. Confirmed packets are kept while temporary files remain available.'
+          )}
+        </p>
       </form>
     </Dialog>
   );

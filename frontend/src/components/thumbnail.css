@@ -1,0 +1,17 @@
+.thumbnail-placeholder.loading {
+  background-size: 220% 100%;
+  background-image: linear-gradient(110deg, var(--placeholder-start) 30%, var(--placeholder-end) 50%, var(--placeholder-start) 70%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .thumbnail-placeholder.loading {
+    animation: thumbnail-light 1.8s linear infinite;
+  }
+}
+@keyframes thumbnail-light {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}

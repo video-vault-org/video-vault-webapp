@@ -1,0 +1,154 @@
+.dialog:has(.player-layout) {
+  width: min(1320px, 100%);
+}
+.player-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(310px, 1fr);
+  gap: 1.5rem;
+  align-items: start;
+}
+.player-main,
+.player-side {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.player-side {
+  max-height: 65dvh;
+  overflow-y: auto;
+  padding: 0 0.6rem;
+}
+.player-tabs {
+  position: sticky;
+  top: 0;
+  display: flex;
+  gap: 1rem;
+  background: var(--dialog);
+  border-bottom: 1px solid var(--line);
+  padding-top: 0.25rem;
+  z-index: 1;
+}
+.player-tabs button {
+  border-radius: 0;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  padding-inline: 0.5rem;
+}
+.player-tabs button[aria-pressed='true'] {
+  border-color: var(--green);
+  color: var(--green);
+  font-weight: 600;
+}
+.player-main .actions > :is(button, a, details) {
+  font-size: 0.85rem;
+}
+.player-main .actions a[aria-disabled='true'] {
+  opacity: 0.6;
+  cursor: wait;
+}
+.video-more[open] {
+  width: 100%;
+}
+.video-more summary {
+  cursor: pointer;
+  display: flex;
+  padding: 0.65rem;
+  align-items: center;
+  gap: 0.5rem;
+}
+.video-more summary::-webkit-details-marker {
+  display: none;
+}
+.video-more summary::before {
+  content: '';
+  width: 4px;
+  height: 4px;
+  background: currentColor;
+  border-radius: 50%;
+  box-shadow:
+    -6px 0,
+    6px 0;
+  margin: 0 0.5rem;
+}
+.video-more > div {
+  padding: 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  display: grid;
+  gap: 0.2rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
+}
+.video-more button {
+  font-size: inherit;
+  border: 0;
+  text-align: left;
+  justify-content: start;
+}
+.video-more button.danger {
+  border: 1px solid var(--danger);
+}
+.chapters {
+  display: grid;
+  gap: 0.3rem;
+  padding: 0.75rem;
+  background: var(--filter);
+  border-radius: 10px;
+}
+.chapters button {
+  border: none;
+  text-align: left;
+  justify-content: flex-start;
+  padding: 0.5rem 0;
+}
+.timecode,
+.chapters button span {
+  color: var(--green);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.timecode {
+  display: inline;
+  border: 0;
+  padding: 0;
+  text-decoration: underline;
+}
+.watch-room {
+  margin-top: 1rem;
+  border-top: 1px solid var(--line);
+  padding-top: 0.75rem;
+}
+.watch-room button {
+  margin: 0 0.5rem 0.5rem 0;
+  font-size: 0.85rem;
+}
+.watch-room small {
+  display: block;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.transfer-info progress {
+  width: 100%;
+  accent-color: var(--green);
+  display: block;
+  margin: 0.5rem 0;
+}
+.stamp {
+  display: flex;
+  gap: 0.3rem;
+  align-items: center;
+  font-size: 0.8rem;
+}
+@media (max-width: 900px) {
+  .player-layout {
+    grid-template-columns: 1fr;
+    gap: 0.75rem;
+  }
+  .player-side {
+    max-height: none;
+    overflow: visible;
+    padding: 0;
+  }
+  .player-tabs {
+    position: static;
+  }
+}

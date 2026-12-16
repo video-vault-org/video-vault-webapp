@@ -53,14 +53,35 @@ npm run test:browser
 
 An installed Chromium can be selected using `PLAYWRIGHT_CHROMIUM_EXECUTABLE=/path/to/chrome`. Set `PLAYWRIGHT_BROWSER=firefox` to test with Playwright Firefox; an appropriate patched Firefox binary can be selected with `PLAYWRIGHT_FIREFOX_EXECUTABLE`. The browser tests use only an in-memory database and a temporary directory. Their deliberately public test credentials are **not** installed in the application's database. Production configuration, `.salt`, storage are untouched. External password lookup is stubbed in tests.
 
+## Catalog and imports
+
+Click a thumbnail to request playback, or choose its title for details. Use the heart to keep a local favorite. The gallery remembers the sort order in this browser. Add several values to a filter and choose whether any or all must match. A timestamp such as `01:20` in a description or comment jumps to that position. Use one timestamp and chapter title per line in the description to populate the chapter list.
+
+Editors can select a folder containing a root-level `videos.json` array and the referenced files. For example:
+
+```json
+[
+  {
+    "title": "At the lake",
+    "recorded": "2026-07-14",
+    "description": "00:00 Arrival\n00:45 Swimming",
+    "videoFile": "clips/lake.mp4",
+    "thumbnailFile": "covers/lake.jpg",
+    "meta": {}
+  }
+]
+```
+
+Use keys and values from your metadata configuration and include all required fields. The importer also accepts `titel` for `title` and maps top-level `persons`, `tags` and `year` to matching configured fields. Use newline-separated strings for multiple names or tags in this format. Review errors per row. The importer skips recognized duplicates and continues with the remaining files.
+
 ## Storage and security
 
-- The session credential exists only in a host-only HttpOnly Secure cookie. localStorage keeps only public session expiry metadata, bootstrap, language and the user profile (wrapped keys only). CSRF tokens stay in memory; all writes include them as a header. Every reload asks for the password to unlock locally. No plaintext password or unlocked master key is persisted.
+- The session credential exists only in a host-only HttpOnly Secure cookie. localStorage keeps public session expiry metadata, bootstrap, display preferences, favorites, sync time and the user profile (wrapped keys only). CSRF tokens stay in memory; all writes include them as a header. Every reload asks for the password to unlock locally. No plaintext password or unlocked master key is persisted.
 - IndexedDB stores raw encrypted video records, a synchronization watermark, and encrypted fetched thumbnails per instance/user. Titles and descriptions are decrypted in memory after HMAC verification. Ordinary metadata and recorded are not encrypted.
 - Initial sync uses `/api/video/0`; subsequent sync uses the maximum received `lastModified`. Permanent, unverified video tombstones arrive in the same delta response and remove offline entries and cached encrypted thumbnails. Their timestamps advance the watermark; no separate ID catalog request is needed. The timestamp protocol is not a transactional change log and assumes correctly increasing client timestamps.
 - Filtering and sorting operate locally. Arrays compare lexicographically in stored order using each field's type; missing/empty values sort last. Text compares case-insensitively after NFC normalization, with ID as a deterministic tiebreaker.
-- Videos are online-only. The worker streams bounded plaintext blocks from the unlocked page, which authenticates full 34-KiB chunks before returning a requested sub-range. The page must remain open during playback/download. Clear offline data through the footer.
-- Uploads encrypt incrementally in a worker and send bounded packets. Transient network/server failures and interrupted or truncated packet acknowledgements retry the same encrypted bytes up to two times; permanent failures discard partial uploads. Browser-console diagnostics identify the failure phase, standard error name, file kind, packet offset and available HTTP status, without logging filenames, file contents, keys, response bodies or exception messages. Worker exceptions retain their original name/message as a local error cause. File replacement and multiple metadata edits are separate operations; partial changes can remain on failure, as on the backend.
+- Use the video view to save encrypted video copies for offline playback. Saved copies are checked chunk by chunk and removed on sync if the signed record changes or is deleted. Playback positions and duration are stored locally. The storage menu can verify the online archive by transferring all media again. The worker streams bounded plaintext blocks from the unlocked page, which authenticates full 34-KiB chunks before returning a requested sub-range. The page must remain open during playback/download. Clear offline data through the footer.
+- Uploads encrypt incrementally in a worker and send bounded packets. Transient network/server failures and interrupted or truncated packet acknowledgements retry the same encrypted bytes up to two times; to resume after interruption, select the same files in the same browser and account while the temporary upload still exists. IndexedDB retains an authenticated checkpoint with wrapped file keys. Signed metadata stores a keyed file fingerprint and, when available, duration in seconds. Existing videos without a fingerprint cannot be detected as duplicates. Browser-console diagnostics identify the failure phase, standard error name, file kind, packet offset and available HTTP status, without logging filenames, file contents, keys, response bodies or exception messages. Worker exceptions retain their original name/message as a local error cause. File replacement and multiple metadata edits are separate operations; partial changes can remain on failure, as on the backend.
 - Invitations and resets use random temporary passwords in base64url JSON fragments `{type, username, password}`. Fragments are scrubbed immediately and the UI requires a password change; that requirement is not server-enforced. Treat copied links as credentials.
 - Passwords require 12+ characters and at least three character categories. Pwned Passwords receives only the five-hex SHA-1 prefix with padding; a hit is rejected and an outage yields a warning. SHA-1 is not used for key derivation.
 - Argon2id uses `argon2-browser`'s bundled WASM (v19, 19456 KiB, two passes, one lane, 32 bytes), matching the CLI. Web Crypto provides AES-KW, AES-GCM and HMAC-SHA-256. See the root security architecture for the binary format and trust boundaries.

@@ -209,15 +209,21 @@ const encryptChunks = async function* (
   blob: Blob,
   context: string,
   identity: string,
-  keys: Pick<Keys, 'encryption'>
+  keys: Pick<Keys, 'encryption'>,
+  resume?: { wrapped: Uint8Array; offset: number }
 ): AsyncGenerator<Uint8Array<ArrayBuffer>> {
   try {
-    const fileKey = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
-    yield bytes(await crypto.subtle.wrapKey('raw', fileKey, keys.encryption, 'AES-KW'));
+    const offset = resume?.offset ?? 0;
+    if (offset && (!Number.isSafeInteger(offset) || offset < WRAPPED || offset >= encryptedFileSize(blob.size) || (offset - WRAPPED) % STRIDE !== 0))
+      throw new Error('Invalid encrypted upload offset');
+    const fileKey = resume
+      ? await crypto.subtle.unwrapKey('raw', bytes(resume.wrapped), keys.encryption, 'AES-KW', 'AES-GCM', false, ['encrypt'])
+      : await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
+    if (!offset) yield resume ? bytes(resume.wrapped) : bytes(await crypto.subtle.wrapKey('raw', fileKey, keys.encryption, 'AES-KW'));
     const count = Math.max(1, Math.ceil(blob.size / CHUNK));
     const usedIVs = new Set<string>();
     const batchChunks = 32;
-    for (let first = 0; first < count; first += batchChunks) {
+    for (let first = offset ? (offset - WRAPPED) / STRIDE : 0; first < count; first += batchChunks) {
       let batch: ArrayBuffer;
       try {
         batch = await blob.slice(first * CHUNK, (first + batchChunks) * CHUNK).arrayBuffer();

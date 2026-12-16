@@ -1,6 +1,19 @@
+import { BatchImport } from './components/BatchImport';
+import { StorageManagement } from './components/StorageManagement';
+import { OfflineBadge } from './components/OfflineVideo';
+import { parseVideoLink } from './lib/videoLinks';
 import { Header } from './components/Header';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ApiError, bootstrap, clearSession, json, SESSION, sessionInfo, sessionValid, logout as logoutSession } from './lib/api';
+import {
+  ApiError,
+  bootstrap,
+  clearSession,
+  json,
+  SESSION,
+  sessionInfo,
+  sessionValid,
+  logout as logoutSession
+} from './lib/api';
 import { createKeys, decryptText, loginHash, passwordAttributes, unlock, verify } from './lib/crypto';
 import { get, removePrefix, emptyCatalog, mergeCatalog, saveCatalog, type Catalog } from './lib/cache';
 import { Gallery, useFavorites } from './components/Gallery';
@@ -63,10 +76,7 @@ const Login = function ({
         </h2>
         <p className="muted">
           {cached
-            ? t(
-                'Dein Passwort entsperrt die Schlüssel nur lokal.',
-                'Your password unlocks the keys locally only.'
-              )
+            ? t('Dein Passwort entsperrt die Schlüssel nur lokal.', 'Your password unlocks the keys locally only.')
             : t(
                 'Nur du und deine berechtigten Mitnutzer können die Inhalte entschlüsseln.',
                 'Only you and authorized fellow users can decrypt the content.'
@@ -188,6 +198,9 @@ const Vault = function ({
     namespace = `${config.instanceSalt}:${user.userId}:`;
   const [videos, setVideos] = useState<PlainVideo[]>([]),
     [selected, setSelected] = useState<PlainVideo>(),
+    [storageOpen, setStorageOpen] = useState(false),
+    [batch, setBatch] = useState(false),
+    [filesOnly, setFilesOnly] = useState(false),
     [form, setForm] = useState<PlainVideo | 'new'>(),
     [account, setAccount] = useState(false),
     [admin, setAdmin] = useState(false),
@@ -230,7 +243,8 @@ const Vault = function ({
           await saveCatalog(
             namespace,
             next,
-            updates.filter((video) => video.deleted).map((video) => video.videoId)
+            updates.filter((video) => video.deleted).map((video) => video.videoId),
+            updates
           );
           if (active.current) {
             setVideos(plain);
@@ -275,25 +289,76 @@ const Vault = function ({
     };
   }, [namespace, keys]);
 
-  const {favorites, toggle} = useFavorites(namespace);
+  const { favorites, toggle } = useFavorites(namespace);
+  const [play, setPlay] = useState(false);
+  const [link, setLink] = useState(() => parseVideoLink(location.hash));
+
+  useEffect(() => {
+    const changed = function () {
+      setLink(parseVideoLink(location.hash));
+    };
+    window.addEventListener('hashchange', changed);
+    return () => window.removeEventListener('hashchange', changed);
+  }, []);
+
+  useEffect(() => {
+    if (!link || selected) return;
+    const match = videos.find((v) => v.videoId === link.videoId);
+    if (!match) return;
+    setPlay(false);
+    setSelected(match);
+    history.replaceState(null, '', location.pathname + location.search);
+  }, [videos, link, selected]);
+
+  const closePlayer = function () {
+    setSelected(undefined);
+    setLink(null);
+  };
+
+  const playerProps = selected
+    ? {
+        namespace,
+        autoPlay: play,
+        startAt: link?.startAt,
+        roomId: link?.roomId,
+        favorite: favorites.has(selected.videoId),
+        toggleFavorite: () => toggle(selected.videoId)
+      }
+    : {};
+
   return (
     <>
-      <Header title={config.app.title} name={user.displayName} username={user.username} signOut={<>
-        <hr />
-        <button disabled={task.pending} onClick={() => void task.run(() => signOut(false))}>{t('Abmelden', 'Sign out')}</button>
-        <button disabled={task.pending} onClick={() => void task.run(() => signOut(true))}>{t('Überall abmelden', 'Sign out everywhere')}</button>
-      </>}>
-          <button onClick={() => setAccount(true)}>{t('Mein Konto', 'My account')}</button>
-          <button disabled={!user.admin || offline} onClick={() => setAdmin(true)}>
-            {t('Benutzerverwaltung', 'User management')}
-          </button>
-          <button
-            onClick={() => void task.run(refreshConfig)}
-            disabled={task.pending || offline}
-            title={t('Aktuelle Einstellungen für Titel, Logos, Meta-Felder, Filter und Sortierung vom Server laden', 'Load the latest settings for the title, logos, metadata fields, filters and sorting from the server')}
-          >
-            {t('Anzeige-Einstellungen aktualisieren', 'Refresh display settings')}
-          </button>
+      <Header
+        title={config.app.title}
+        name={user.displayName}
+        username={user.username}
+        signOut={
+          <>
+            <hr />
+            <button disabled={task.pending} onClick={() => void task.run(() => signOut(false))}>
+              {t('Abmelden', 'Sign out')}
+            </button>
+            <button disabled={task.pending} onClick={() => void task.run(() => signOut(true))}>
+              {t('Überall abmelden', 'Sign out everywhere')}
+            </button>
+          </>
+        }
+      >
+        <button onClick={() => setAccount(true)}>{t('Mein Konto', 'My account')}</button>
+        <button onClick={() => setStorageOpen(true)}>{t('Speicher und Integrität', 'Storage and integrity')}</button>
+        <button disabled={!user.admin || offline} onClick={() => setAdmin(true)}>
+          {t('Benutzerverwaltung', 'User management')}
+        </button>
+        <button
+          onClick={() => void task.run(refreshConfig)}
+          disabled={task.pending || offline}
+          title={t(
+            'Aktuelle Einstellungen für Titel, Logos, Meta-Felder, Filter und Sortierung vom Server laden',
+            'Load the latest settings for the title, logos, metadata fields, filters and sorting from the server'
+          )}
+        >
+          {t('Anzeige-Einstellungen aktualisieren', 'Refresh display settings')}
+        </button>
       </Header>
       <main className="archive">
         <div className="page-heading">
@@ -307,28 +372,55 @@ const Vault = function ({
                 : t('Videos · verschlüsselt gespeichert', 'videos · stored encrypted')}{' '}
               {offline && <span className="offline-badge">{t('Offline-Katalog', 'Offline catalog')}</span>}
             </p>
-            {synced && <small className="muted">{t('Zuletzt synchronisiert', 'Last synced')} · {new Date(synced).toLocaleString(language === 'de' ? 'de-DE' : 'en-GB',{dateStyle:'short',timeStyle:'short'})}</small>}
+            {synced && (
+              <small className="muted">
+                {t('Zuletzt synchronisiert', 'Last synced')} ·{' '}
+                {new Date(synced).toLocaleString(language === 'de' ? 'de-DE' : 'en-GB', {
+                  dateStyle: 'short',
+                  timeStyle: 'short'
+                })}
+              </small>
+            )}
           </div>
           <div className="actions">
             <button disabled={task.pending} onClick={() => void synchronize()}>
-              <Icon name="refresh"/> {t('Aktualisieren', 'Refresh')}
+              <Icon name="refresh" /> {t('Aktualisieren', 'Refresh')}
             </button>
             <button className="primary" disabled={!user.editor || offline} onClick={() => setForm('new')}>
-              <Icon name="add"/> {t('Video hinzufügen', 'Add video')}
+              <Icon name="add" /> {t('Video hinzufügen', 'Add video')}
+            </button>
+            <button disabled={!user.editor || offline} onClick={() => setBatch(true)}>
+              {t('Ordner importieren', 'Import folder')}
             </button>
           </div>
         </div>
 
-        <Gallery videos={videos} namespace={namespace} meta={config.meta} favorites={favorites} toggle={toggle}
-          ready={ready} canAdd={user.editor && !offline}
-          open={(v) => setSelected(v)}
-          thumbnail={v => <Thumbnail video={v} keys={keys} namespace={namespace} />}>
-        <ErrorMessage text={task.error} />
-        {task.pending && (
-          <p role="status" className="muted">
-            {t('Archiv wird synchronisiert …', 'Syncing archive …')}
-          </p>
-        )}
+        <Gallery
+          videos={videos}
+          namespace={namespace}
+          meta={config.meta}
+          favorites={favorites}
+          toggle={toggle}
+          ready={ready}
+          canAdd={user.editor && !offline}
+          open={(v, autoplay) => {
+            setLink(null);
+            setPlay(autoplay);
+            setSelected(v);
+          }}
+          thumbnail={(v) => (
+            <>
+              <Thumbnail video={v} keys={keys} namespace={namespace} />
+              <OfflineBadge video={v} namespace={namespace} />
+            </>
+          )}
+        >
+          <ErrorMessage text={task.error} />
+          {task.pending && (
+            <p role="status" className="muted">
+              {t('Archiv wird synchronisiert …', 'Syncing archive …')}
+            </p>
+          )}
         </Gallery>
       </main>
       {selected && (
@@ -337,16 +429,35 @@ const Vault = function ({
           config={config}
           keys={keys}
           user={user}
-          close={() => setSelected(undefined)}
-          edit={() => {
+          {...playerProps}
+          offline={offline}
+          close={closePlayer}
+          edit={(onlyFiles = false) => {
+            setFilesOnly(onlyFiles);
             setForm(selected);
-            setSelected(undefined);
+            closePlayer();
           }}
           removed={synchronize}
         />
       )}
+      {storageOpen && (
+        <StorageManagement videos={videos} namespace={namespace} keys={keys} close={() => setStorageOpen(false)} />
+      )}
+      {batch && (
+        <BatchImport
+          config={config}
+          videos={videos}
+          namespace={namespace}
+          keys={keys}
+          close={() => setBatch(false)}
+          saved={synchronize}
+        />
+      )}
       {form && (
         <VideoForm
+          videos={videos}
+          namespace={namespace}
+          filesOnly={form !== 'new' && filesOnly}
           existing={form === 'new' ? undefined : form}
           config={config}
           keys={keys}
@@ -365,13 +476,7 @@ const Vault = function ({
         />
       )}
       {admin && user.admin && (
-        <UserManagement
-          current={user}
-          keys={keys}
-          config={config}
-          close={() => setAdmin(false)}
-          updated={updated}
-        />
+        <UserManagement current={user} keys={keys} config={config} close={() => setAdmin(false)} updated={updated} />
       )}
     </>
   );
@@ -420,7 +525,10 @@ const Application = function () {
       let user: User;
       try {
         const info = await sessionInfo();
-        if (!info.authenticated) { resetSession(); return; }
+        if (!info.authenticated) {
+          resetSession();
+          return;
+        }
         user = await json<User>('/api/user/me');
         localStorage.setItem(cachedUserKey, JSON.stringify(user));
       } catch (e) {
@@ -458,7 +566,8 @@ const Application = function () {
         setCached(undefined);
         clearMedia();
         if (event.newValue)
-          void sessionInfo().then((info) => info.authenticated ? json<User>('/api/user/me') : undefined)
+          void sessionInfo()
+            .then((info) => (info.authenticated ? json<User>('/api/user/me') : undefined))
             .then(setCached)
             .catch(() => {});
       }
@@ -469,9 +578,12 @@ const Application = function () {
     window.addEventListener('vault:worker-error', workerWarning);
 
     window.addEventListener('vault:worker-update', workerUpdate);
-    void navigator.serviceWorker?.getRegistration?.().then((registration) => {
-      if (registration?.waiting && registration.active) setWorkerUpdate(true);
-    }).catch(() => {});
+    void navigator.serviceWorker
+      ?.getRegistration?.()
+      .then((registration) => {
+        if (registration?.waiting && registration.active) setWorkerUpdate(true);
+      })
+      .catch(() => {});
 
     window.addEventListener('storage', storage);
 
@@ -493,35 +605,43 @@ const Application = function () {
 
   return (
     <div className="app-shell">
-      {(!session || forced) && <header className="site-header">
-        <a
-          className="brand"
-          href="/"
-          onClick={(e) => {
-            e.preventDefault();
-          }}
-        >
-          <img src="/logo.png" alt="" />
-          <span>{config?.app.title ?? 'VideoVault'}</span>
-        </a>
-        <nav>
-          <ThemeSelect />
-          <a href={SECURITY[language]} target="_blank" rel="noreferrer">
-            {t('Sicherheitsarchitektur', 'Security architecture')} ↗
-          </a>
-          <button
-            className="language"
-            aria-label={t('Sprache wechseln', 'Change language')}
-            onClick={() => setLanguage(language === 'de' ? 'en' : 'de')}
+      {(!session || forced) && (
+        <header className="site-header">
+          <a
+            className="brand"
+            href="/"
+            onClick={(e) => {
+              e.preventDefault();
+            }}
           >
-            {language === 'de' ? 'EN' : 'DE'}
-          </button>
-          {session && <>
-            <button disabled={task.pending} onClick={() => void task.run(() => logoutSession())}>{t('Abmelden', 'Sign out')}</button>
-            <button disabled={task.pending} onClick={() => void task.run(() => logoutSession(true))}>{t('Überall abmelden', 'Sign out everywhere')}</button>
-          </>}
-        </nav>
-      </header>}
+            <img src="/logo.png" alt="" />
+            <span>{config?.app.title ?? 'VideoVault'}</span>
+          </a>
+          <nav>
+            <ThemeSelect />
+            <a href={SECURITY[language]} target="_blank" rel="noreferrer">
+              {t('Sicherheitsarchitektur', 'Security architecture')} ↗
+            </a>
+            <button
+              className="language"
+              aria-label={t('Sprache wechseln', 'Change language')}
+              onClick={() => setLanguage(language === 'de' ? 'en' : 'de')}
+            >
+              {language === 'de' ? 'EN' : 'DE'}
+            </button>
+            {session && (
+              <>
+                <button disabled={task.pending} onClick={() => void task.run(() => logoutSession())}>
+                  {t('Abmelden', 'Sign out')}
+                </button>
+                <button disabled={task.pending} onClick={() => void task.run(() => logoutSession(true))}>
+                  {t('Überall abmelden', 'Sign out everywhere')}
+                </button>
+              </>
+            )}
+          </nav>
+        </header>
+      )}
       <DownloadCancellationToast />
       {passwordWarning && (
         <p className="notice warning" role="status">
@@ -552,9 +672,7 @@ const Application = function () {
         <main className="loading">
           <ErrorMessage text={task.error} />
           <button disabled={task.pending} onClick={() => void start()}>
-            {task.pending
-              ? t('Konfiguration laden …', 'Loading configuration …')
-              : t('Erneut versuchen', 'Retry')}
+            {task.pending ? t('Konfiguration laden …', 'Loading configuration …') : t('Erneut versuchen', 'Retry')}
           </button>
         </main>
       ) : session ? (
@@ -574,6 +692,7 @@ const Application = function () {
           </main>
         ) : (
           <Vault
+            key={session.user.userId}
             user={session.user}
             keys={session.keys}
             config={config}
@@ -614,13 +733,15 @@ const Application = function () {
                 if (
                   confirm(
                     t(
-                      'Offline-Katalog und gespeicherte Vorschaubilder dieses Kontos löschen?',
-                      'Delete this account’s offline catalog and saved thumbnails?'
+                      'Lokale Videos, Vorschaubilder, Katalog, Upload-Fortschritt, Favoriten und Wiedergabepositionen dieses Kontos löschen?',
+                      'Clear this account’s local videos, thumbnails, catalog, upload progress, favorites and playback positions?'
                     )
                   )
                 ) {
                   await logoutSession();
-                  await removePrefix(`${config?.instanceSalt}:${session.user.userId}:`);
+                  const prefix = `${config?.instanceSalt}:${session.user.userId}:`;
+                  await removePrefix(prefix);
+                  for (const key of ['favorites', 'synced', 'order']) localStorage.removeItem(prefix + key);
                 }
               })
             }

@@ -53,7 +53,7 @@ const inviteLink = function (value: Invitation): string {
 /** Scrub fragment before parsing it; invitation passwords never enter localStorage or API URLs. */
 const readInvitation = function (): Invitation | null {
   const hash = location.hash.slice(1);
-  if (!hash) return null;
+  if (!hash || hash.startsWith('/video/')) return null;
   history.replaceState(null, '', location.pathname + location.search);
   try {
     const data = JSON.parse(

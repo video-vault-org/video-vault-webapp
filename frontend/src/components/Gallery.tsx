@@ -1,9 +1,10 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { browse, suggestions, durationLabel, type SelectionMap } from '../lib/browse';
+import { browse, suggestions, type SelectionMap } from '../lib/browse';
 import { excerpt, formatValue } from '../lib/catalog';
 import type { Bootstrap, PlainVideo } from '../lib/types';
 import { useLanguage, Field } from '../lib/ui';
 import { Icon } from './Icon';
+import { PlaybackMarker } from './PlaybackMarker';
 import { VideoGrid } from './VideoGrid';
 import './gallery.css';
 
@@ -40,7 +41,18 @@ const useFavorites = function (namespace: string) {
   return { favorites, toggle };
 };
 
-const Gallery = function ({ videos, meta, namespace, ready, canAdd, favorites, toggle, open, thumbnail, children }: GalleryProps) {
+const Gallery = function ({
+  videos,
+  meta,
+  namespace,
+  ready,
+  canAdd,
+  favorites,
+  toggle,
+  open,
+  thumbnail,
+  children
+}: GalleryProps) {
   const { t, language } = useLanguage();
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useState(false);
@@ -48,9 +60,30 @@ const Gallery = function ({ videos, meta, namespace, ready, canAdd, favorites, t
   const [filters, setFilters] = useState<Record<string, string>>({});
   const [groups, setGroups] = useState<SelectionMap>({});
   const [order, setOrder] = useState(() => localStorage.getItem(namespace + 'order') ?? '');
-  const random = useMemo(() => new Map(videos.map((v) => [v.videoId, order === 'random' ? Math.random() : 0])), [videos, order]);
-  const filtered = useMemo(() => browse(onlyStars ? videos.filter((v) => favorites.has(v.videoId)) : videos, meta, query, filters, groups, order, random), [videos, meta, query, filters, groups, order, onlyStars, favorites, random]);
-  const fields = useMemo(() => meta.fields.filter((f) => f.useAsFilter).map((field) => ({ field, choices: field.options ?? suggestions(videos, field) })), [meta, videos]);
+  const random = useMemo(
+    () => new Map(videos.map((v) => [v.videoId, order === 'random' ? Math.random() : 0])),
+    [videos, order]
+  );
+  const filtered = useMemo(
+    () =>
+      browse(
+        onlyStars ? videos.filter((v) => favorites.has(v.videoId)) : videos,
+        meta,
+        query,
+        filters,
+        groups,
+        order,
+        random
+      ),
+    [videos, meta, query, filters, groups, order, onlyStars, favorites, random]
+  );
+  const fields = useMemo(
+    () =>
+      meta.fields
+        .filter((f) => f.useAsFilter)
+        .map((field) => ({ field, choices: field.options ?? suggestions(videos, field) })),
+    [meta, videos]
+  );
   const update = (key: string, value: string) => setFilters((old) => ({ ...old, [key]: value }));
   const clear = function () {
     setQuery('');
@@ -65,11 +98,18 @@ const Gallery = function ({ videos, meta, namespace, ready, canAdd, favorites, t
     .map(([key, value]) => {
       const f = meta.fields.find((field) => 'meta:' + field.key === key);
       const label = key === 'recordedFrom' ? from : key === 'recordedTo' ? to : f?.name[language];
-      return { text: label + ' · ' + (f?.type === 'boolean' ? formatValue(value === 'true', f, language) : value), remove: () => update(key, '') };
+      return {
+        text: label + ' · ' + (f?.type === 'boolean' ? formatValue(value === 'true', f, language) : value),
+        remove: () => update(key, '')
+      };
     });
   for (const { field: f } of fields) {
     const group = groups[f.key];
-    for (const value of group?.values ?? []) chips.push({ text: f.name[language] + ' · ' + value, remove: () => setGroups({ ...groups, [f.key]: { ...group, values: group.values.filter((v) => v !== value) } }) });
+    for (const value of group?.values ?? [])
+      chips.push({
+        text: f.name[language] + ' · ' + value,
+        remove: () => setGroups({ ...groups, [f.key]: { ...group, values: group.values.filter((v) => v !== value) } })
+      });
   }
   const sort = t('Sortierung', 'Sort order');
   return (
@@ -78,14 +118,25 @@ const Gallery = function ({ videos, meta, namespace, ready, canAdd, favorites, t
         <div className="browse-tools">
           <label className="search">
             <Icon name="search" />
-            <input type="search" aria-label={t('Videos durchsuchen', 'Search videos')} placeholder={t('In deinem Archiv suchen …', 'Search your archive …')} value={query} onChange={(e) => setQuery(e.target.value)} />
+            <input
+              type="search"
+              aria-label={t('Videos durchsuchen', 'Search videos')}
+              placeholder={t('In deinem Archiv suchen …', 'Search your archive …')}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
           </label>
           <button aria-expanded={expanded} aria-controls="catalog-filters" onClick={() => setExpanded(!expanded)}>
             <Icon name="filters" />
             Filter{language === 'en' ? 's' : ''}
             {chips.length ? ' (' + chips.length + ')' : ''}
           </button>
-          <button aria-label={t('Favoriten', 'Favorites')} title={t('Nur Favoriten', 'Favorites only')} aria-pressed={onlyStars} onClick={() => setOnlyStars(!onlyStars)}>
+          <button
+            aria-label={t('Favoriten', 'Favorites')}
+            title={t('Nur Favoriten', 'Favorites only')}
+            aria-pressed={onlyStars}
+            onClick={() => setOnlyStars(!onlyStars)}
+          >
             <Icon name="favorite" filled={onlyStars} />
           </button>
           <label className={'sort-picker' + (order ? ' active' : '')} title={sort}>
@@ -122,10 +173,18 @@ const Gallery = function ({ videos, meta, namespace, ready, canAdd, favorites, t
             {meta.recorded.useAsFilter && (
               <>
                 <Field label={from}>
-                  <input type="date" value={filters.recordedFrom ?? ''} onChange={(e) => update('recordedFrom', e.target.value)} />
+                  <input
+                    type="date"
+                    value={filters.recordedFrom ?? ''}
+                    onChange={(e) => update('recordedFrom', e.target.value)}
+                  />
                 </Field>
                 <Field label={to}>
-                  <input type="date" value={filters.recordedTo ?? ''} onChange={(e) => update('recordedTo', e.target.value)} />
+                  <input
+                    type="date"
+                    value={filters.recordedTo ?? ''}
+                    onChange={(e) => update('recordedTo', e.target.value)}
+                  />
                 </Field>
               </>
             )}
@@ -143,7 +202,10 @@ const Gallery = function ({ videos, meta, namespace, ready, canAdd, favorites, t
                 <div key={key} className="facet">
                   <Field label={name}>
                     {f.options || f.type === 'boolean' ? (
-                      <select value={value} onChange={(e) => (f.multiple ? add(e.target.value) : update(key, e.target.value))}>
+                      <select
+                        value={value}
+                        onChange={(e) => (f.multiple ? add(e.target.value) : update(key, e.target.value))}
+                      >
                         <option value="">{f.multiple ? t('Wert hinzufügen', 'Add value') : t('Alle', 'All')}</option>
                         {f.type === 'boolean' ? (
                           <>
@@ -178,12 +240,21 @@ const Gallery = function ({ videos, meta, namespace, ready, canAdd, favorites, t
                     </datalist>
                   )}
                   {f.multiple && !f.options && (
-                    <button className="commit-value" aria-label={name + t(' hinzufügen', ' add')} disabled={!value.trim()} onClick={() => add(value)}>
+                    <button
+                      className="commit-value"
+                      aria-label={name + t(' hinzufügen', ' add')}
+                      disabled={!value.trim()}
+                      onClick={() => add(value)}
+                    >
                       <Icon name="add" />
                     </button>
                   )}
                   {group.values.length > 0 && (
-                    <select aria-label={name + t(' verknüpfen', ' match')} value={group.all ? 'all' : 'any'} onChange={(e) => setGroups({ ...groups, [f.key]: { ...group, all: e.target.value === 'all' } })}>
+                    <select
+                      aria-label={name + t(' verknüpfen', ' match')}
+                      value={group.all ? 'all' : 'any'}
+                      onChange={(e) => setGroups({ ...groups, [f.key]: { ...group, all: e.target.value === 'all' } })}
+                    >
                       <option value="all">{t('Alle (UND)', 'All (AND)')}</option>
                       <option value="any">{t('Mindestens eins (ODER)', 'Any (OR)')}</option>
                     </select>
@@ -216,24 +287,38 @@ const Gallery = function ({ videos, meta, namespace, ready, canAdd, favorites, t
       </div>
       <VideoGrid items={filtered}>
         {(v, index) => {
-          const duration = durationLabel(v.meta.__duration),
-            starred = favorites.has(v.videoId);
+          const starred = favorites.has(v.videoId);
           return (
-            <article className="video-card" key={v.videoId} style={{ animationDelay: index < 9 ? index * 35 + 'ms' : '0ms' }}>
+            <article
+              className="video-card"
+              key={v.videoId}
+              style={{ animationDelay: index < 9 ? index * 35 + 'ms' : '0ms' }}
+            >
               <div className="preview-wrap">
-                <button className="tile-preview" onClick={() => open(v, true)} aria-label={t('Abspielen', 'Play') + ': ' + v.plainTitle}>
+                <button
+                  className="tile-preview"
+                  onClick={() => open(v, true)}
+                  aria-label={t('Abspielen', 'Play') + ': ' + v.plainTitle}
+                >
                   {thumbnail(v)}
                   <span className="play-glyph">
                     <Icon name="play" filled />
                   </span>
-                  {duration && <span className="duration">{duration}</span>}
+                  <PlaybackMarker namespace={namespace} videoId={v.videoId} duration={v.meta.__duration} />
                 </button>
-                <button className="star" aria-label={t('Favorit', 'Favorite') + ': ' + v.plainTitle} aria-pressed={starred} onClick={() => toggle(v.videoId)}>
+                <button
+                  className="star"
+                  aria-label={t('Favorit', 'Favorite') + ': ' + v.plainTitle}
+                  aria-pressed={starred}
+                  onClick={() => toggle(v.videoId)}
+                >
                   <Icon name="favorite" filled={starred} />
                 </button>
               </div>
               <div className="card-body">
-                <small className="recorded">{formatValue(v.recorded, { type: meta.recorded.withTime ? 'datetime' : 'date' }, language)}</small>
+                <small className="recorded">
+                  {formatValue(v.recorded, { type: meta.recorded.withTime ? 'datetime' : 'date' }, language)}
+                </small>
                 <h2>
                   <button className="title-link" onClick={() => open(v, false)}>
                     {v.plainTitle}
@@ -251,7 +336,11 @@ const Gallery = function ({ videos, meta, namespace, ready, canAdd, favorites, t
       </VideoGrid>
       {ready && !filtered.length && (
         <div className="empty">
-          <h2>{videos.length ? t('Keine passenden Videos', 'No matching videos') : t('Platz für deine Erinnerungen.', 'Room for your memories.')}</h2>
+          <h2>
+            {videos.length
+              ? t('Keine passenden Videos', 'No matching videos')
+              : t('Platz für deine Erinnerungen.', 'Room for your memories.')}
+          </h2>
           <p>
             {videos.length
               ? t('Ändere die Suche oder setze die Filter zurück.', 'Change your search or reset the filters.')

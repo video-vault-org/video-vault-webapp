@@ -2,18 +2,26 @@ import { useEffect, useState } from 'react';
 import { json } from '../lib/api';
 import { encryptText, decryptText, sign, verify } from '../lib/crypto';
 import type { Comment, CommentDto, Keys, User } from '../lib/types';
+import { clock } from '../lib/videoLinks';
+import { Timecodes } from './Timecodes';
 import { Dialog, ErrorMessage, useLanguage, useTask } from '../lib/ui';
 
 const Comments = function ({
   videoId,
   keys,
   user,
-  close
+  close,
+  seek,
+  duration = 0,
+  player
 }: {
   videoId: string;
   keys: Keys;
   user: User;
   close: () => void;
+  seek?: (time: number) => void;
+  duration?: number;
+  player?: HTMLVideoElement | null;
 }) {
   const { t, language } = useLanguage(),
     task = useTask();
@@ -21,6 +29,7 @@ const Comments = function ({
     [cursor, setCursor] = useState(''),
     [loaded, setLoaded] = useState(false),
     [content, setContent] = useState(''),
+    [stamp, setStamp] = useState<number>(),
     [editing, setEditing] = useState<Comment>();
 
   const load = async function (reset = false) {
@@ -55,6 +64,10 @@ const Comments = function ({
     void load(true);
   }, [videoId]);
 
+  const toggleStamp = function () {
+    setStamp(stamp === undefined ? Math.floor(player?.currentTime ?? 0) : undefined);
+  };
+
   const submit = async function () {
     const ok = await task.run(async () => {
       const commentId = editing?.commentId ?? crypto.randomUUID(),
@@ -63,7 +76,12 @@ const Comments = function ({
         commentId,
         videoId,
         userId: editing?.userId ?? user.userId,
-        content: await encryptText(content, 'comment', commentId, keys),
+        content: await encryptText(
+          stamp === undefined ? content : clock(stamp) + ' ' + content,
+          'comment',
+          commentId,
+          keys
+        ),
         created: editing?.created ?? now,
         lastModified: now,
         edited: !!editing,
@@ -83,12 +101,13 @@ const Comments = function ({
       }
       setContent('');
       setEditing(undefined);
+      setStamp(undefined);
     });
     if (ok) await load(true);
   };
 
-  return (
-    <Dialog title={t('Kommentare', 'Comments')} close={close}>
+  const body = (
+    <>
       <ErrorMessage text={task.error} />
       <div className="comments">
         {loaded && !items.length && <p>{t('Noch keine Kommentare.', 'No comments yet.')}</p>}
@@ -96,12 +115,20 @@ const Comments = function ({
           <article className={`comment ${c.deleted ? 'tombstone' : ''}`} key={c.commentId}>
             <small>
               {c.displayName ?? t('[Gelöschter Nutzer]', '[Deleted user]')} ·{' '}
-              {new Date(c.created).toLocaleString(language)}
+              {new Date(c.created).toLocaleString(language === 'en' ? 'en-GB' : 'de-DE', {
+                dateStyle: 'long',
+                timeStyle: 'short'
+              })}
               {c.edited && (
                 <>
                   {' '}
                   {t('· bearbeitet', '· edited')}{' '}
-                  <time dateTime={c.lastModified}>{new Date(c.lastModified).toLocaleString(language)}</time>
+                  <time dateTime={c.lastModified}>
+                    {new Date(c.lastModified).toLocaleString(language === 'en' ? 'en-GB' : 'de-DE', {
+                      dateStyle: 'long',
+                      timeStyle: 'short'
+                    })}
+                  </time>
                 </>
               )}
             </small>
@@ -109,12 +136,15 @@ const Comments = function ({
               <p>{t('Gelöscht', 'Deleted')}</p>
             ) : (
               <>
-                <p className="prewrap">{c.plain}</p>
+                <p className="prewrap">
+                  <Timecodes text={c.plain} seek={seek} duration={duration} />
+                </p>
                 <div className="actions">
                   <button
                     disabled={task.pending || !(user.moderator || c.userId === user.userId)}
                     onClick={() => {
                       setEditing(c);
+                      setStamp(undefined);
                       setContent(c.plain);
                     }}
                   >
@@ -162,6 +192,13 @@ const Comments = function ({
           <span>{editing ? t('Kommentar bearbeiten', 'Edit comment') : t('Dein Kommentar', 'Your comment')}</span>
           <textarea required rows={3} value={content} maxLength={200000} onChange={(e) => setContent(e.target.value)} />
         </label>
+        {player && duration > 0 && (
+          <label className="stamp">
+            <input type="checkbox" checked={stamp !== undefined} onChange={toggleStamp} />
+            {t('Aktuelle Videoposition verknüpfen', 'Link current playback position')}
+            {stamp !== undefined && ' (' + clock(stamp) + ')'}
+          </label>
+        )}
         <div className="actions">
           <button className="primary" disabled={task.pending}>
             {t('Speichern', 'Save')}
@@ -171,6 +208,7 @@ const Comments = function ({
               type="button"
               onClick={() => {
                 setEditing(undefined);
+                setStamp(undefined);
                 setContent('');
               }}
             >
@@ -179,6 +217,14 @@ const Comments = function ({
           )}
         </div>
       </form>
+    </>
+  );
+
+  return seek ? (
+    <section aria-label={t('Kommentare', 'Comments')}>{body}</section>
+  ) : (
+    <Dialog title={t('Kommentare', 'Comments')} close={close}>
+      {body}
     </Dialog>
   );
 };

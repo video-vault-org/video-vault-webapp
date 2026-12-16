@@ -56,9 +56,9 @@ test.each([
   show();
   await screen.findByText('Decrypted comment');
   const header = screen.getByText(new RegExp(`· ${label}`));
-  expect(header).toHaveTextContent(`· ${label} ${new Date(lastModified).toLocaleString(language)}`);
+  expect(header).toHaveTextContent(`· ${label} ${new Date(lastModified).toLocaleString(language === 'en' ? 'en-GB' : 'de-DE', { dateStyle: 'long', timeStyle: 'short' })}`);
   expect(header.querySelector('time')).toHaveAttribute('datetime', lastModified);
-  expect(header).toHaveTextContent(new Date(comment.created).toLocaleString(language));
+  expect(header).toHaveTextContent(new Date(comment.created).toLocaleString(language === 'en' ? 'en-GB' : 'de-DE', { dateStyle: 'long', timeStyle: 'short' }));
 });
 
 test('does not display an edited timestamp for an unedited comment', async () => {

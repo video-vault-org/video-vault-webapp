@@ -1,5 +1,6 @@
 import { ApiError, request } from './api';
-import { encryptedFileSize } from './crypto';
+import type { UploadSession } from './uploadResume';
+import { encryptedFileSize, unbase64 } from './crypto';
 import { UploadError, restoreWorkerFailure, uploadDiagnostic } from './uploadErrors';
 import type { WorkerFailure, UploadContext } from './uploadErrors';
 
@@ -9,6 +10,7 @@ interface UploadFile {
 }
 
 interface UploadProgress {
+  resumedBytes?: number;
   encrypted: number;
   uploaded: number;
 }
@@ -51,24 +53,43 @@ const retryUploadRequest = async function <T>(action: () => Promise<T>, signal: 
 };
 
 /** Encrypts in a worker with one packet in flight and at most one packet being prepared ahead. */
-const uploadFiles = async function ({ videoId, files, key, signal, onProgress }: { videoId: string; files: UploadFile[]; key: CryptoKey; signal: AbortSignal; onProgress: (progress: UploadProgress) => void }): Promise<void> {
+const uploadFiles = async function ({
+  videoId,
+  files,
+  key,
+  signal,
+  onProgress,
+  resume
+}: {
+  resume?: UploadSession;
+  videoId: string;
+  files: UploadFile[];
+  key: CryptoKey;
+  signal: AbortSignal;
+  onProgress: (progress: UploadProgress) => void;
+}): Promise<void> {
   const context: UploadContext = { phase: 'start' };
   try {
     const sizes = files.map(({ kind, file }) => ({ kind, size: encryptedFileSize(file.size) }));
     const total = sizes.reduce((sum, file) => sum + file.size, 0);
     const base = `/api/video/upload/${videoId}`;
     onProgress({ encrypted: 0, uploaded: 0 });
-    const response = await request(`${base}/start`, {
-      method: 'POST',
-      signal,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ files: sizes })
-    });
-    const { uploadId, maxPartBytes } = (await response.json()) as { uploadId: string; maxPartBytes: number };
+    const start = async function () {
+      const response = await request(`${base}/start`, {
+        method: 'POST',
+        signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ files: sizes })
+      });
+      return (await response.json()) as { uploadId: string; maxPartBytes: number };
+    };
+
+    const { uploadId, maxPartBytes } = resume ?? (await start());
     let uploaded = 0,
       encrypted = 0,
       previousFiles = 0;
-    const report = () => onProgress({ encrypted: encrypted / total, uploaded: uploaded / total });
+    const resumedBytes = resume ? resume.offsets.video + resume.offsets.thumbnail : 0;
+    const report = () => onProgress({ encrypted: encrypted / total, uploaded: uploaded / total, ...(resumedBytes ? { resumedBytes } : {}) });
     const retrying = function (error: unknown, attempt: number, retryInMs: number) {
       const responseStatus = error instanceof ApiError ? error.status : context.responseStatus;
       console.warn('Video upload retry', uploadDiagnostic(error, { ...context, responseStatus, attempt, retryInMs }));
@@ -77,6 +98,17 @@ const uploadFiles = async function ({ videoId, files, key, signal, onProgress }:
     const session = `${base}/${uploadId}`;
     try {
       for (const { kind, file } of files) {
+        const offset = resume?.offsets[kind] ?? 0;
+        const size = encryptedFileSize(file.size);
+        if (!Number.isSafeInteger(offset) || offset < 0 || offset > size) throw new Error('Invalid upload offset');
+        if (offset > 0) {
+          encrypted = uploaded = previousFiles + offset;
+          report();
+          if (offset === size) {
+            previousFiles += size;
+            continue;
+          }
+        }
         context.kind = kind;
         context.phase = 'worker';
         delete context.packetOffset;
@@ -158,7 +190,15 @@ const uploadFiles = async function ({ videoId, files, key, signal, onProgress }:
               return;
             }
             try {
-              worker.postMessage({ type: 'encrypt', file, kind, identity: `${videoId}.${kind}`, key, partBytes: maxPartBytes });
+              worker.postMessage({
+                type: 'encrypt',
+                file,
+                kind,
+                identity: `${videoId}.${kind}`,
+                key,
+                partBytes: maxPartBytes,
+                resume: resume ? { offset, wrapped: unbase64(resume.wrapped[kind]!) } : undefined
+              });
             } catch (error) {
               finish(new UploadError('worker', error));
             }
@@ -175,13 +215,15 @@ const uploadFiles = async function ({ videoId, files, key, signal, onProgress }:
       delete context.responseStatus;
       await retryUploadRequest(() => request(`${session}/complete`, { method: 'POST', signal, headers: { 'X-Video-Transfer': uploadId } }), signal, retrying);
     } finally {
-      // Removes partial data after failure, or only session metadata after successful completion.
-      const cleanup = new AbortController();
-      const timeout = setTimeout(() => cleanup.abort(), 5000);
-      try {
-        await request(session, { method: 'DELETE', signal: cleanup.signal, headers: { 'X-Video-Transfer': uploadId } }).catch(() => undefined);
-      } finally {
-        clearTimeout(timeout);
+      if (!resume) {
+        // Removes partial data after failure, or only session metadata after successful completion.
+        const cleanup = new AbortController();
+        const timeout = setTimeout(() => cleanup.abort(), 5000);
+        try {
+          await request(session, { method: 'DELETE', signal: cleanup.signal, headers: { 'X-Video-Transfer': uploadId } }).catch(() => undefined);
+        } finally {
+          clearTimeout(timeout);
+        }
       }
     }
   } catch (error) {
@@ -193,4 +235,4 @@ const uploadFiles = async function ({ videoId, files, key, signal, onProgress }:
   }
 };
 
-export { uploadFiles };
+export { uploadFiles, type UploadProgress, type UploadFile };

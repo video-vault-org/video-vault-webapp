@@ -108,7 +108,9 @@ describe('Swagger UI and OpenAPI documentation', () => {
     expect(document.paths['/api/video/catalog']).toBeUndefined();
     expect(document.paths['/api/video/delete/{videoId}'].delete.description).toContain('lastModified');
     expect(document.paths['/api/video/{since}'].get.description).toContain('tombstones');
-    expect(ids).toHaveLength(45);
+    expect(document.paths['/api/room'].post.description).toContain('Requires an authenticated user');
+    expect(document.paths['/api/video/upload/{videoId}/{uploadId}/resume'].post.description).toContain('Requires role: editor');
+    expect(ids).toHaveLength(47);
     expect(document.paths).not.toHaveProperty('/api/comment/find/{commentId}');
     expect(new Set(ids).size).toBe(ids.length);
     expect(response.body).not.toContain('private-hash-never-in-docs');

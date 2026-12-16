@@ -73,6 +73,20 @@ describe('bounded encrypted packet uploads', () => {
     expect((await readdir(directory)).filter((name) => name.startsWith('.upload-'))).toEqual([]);
   });
 
+  test('resumes only authenticated editor uploads at the actual stored offset', async () => {
+    const session = await start();
+    await part(session, 'video', 0, [1, 2]);
+    const url = `${session}/resume`;
+    expect((await app.inject({ method: 'POST', url, headers: { ...headers, cookie: '__Host-videovault-session=reader' } })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'POST', url: url.replace('/v1/', '/wrong/'), headers })).statusCode).toBe(404);
+    expect((await app.inject({ method: 'POST', url, headers })).json()).toEqual({ video: 2, thumbnail: 0, maxPartBytes: UPLOAD_PART_BYTES });
+    expect((await part(session, 'video', 2, [3, 4, 5])).statusCode).toBe(200);
+    await app.inject({ method: 'POST', url: `${session}/complete`, headers });
+    expect((await app.inject({ method: 'POST', url, headers })).json().video).toBe(5);
+    await app.inject({ method: 'DELETE', url: session, headers });
+    expect((await app.inject({ method: 'POST', url, headers })).statusCode).toBe(404);
+  });
+
   test('stages both files for a new video and uses the existing metadata submit', async () => {
     const session = await start('new-video', [
       { kind: 'video', size: 3 },

@@ -1,21 +1,41 @@
-import type { MetaField } from '../lib/types';
+import { useMemo, useId } from 'react';
+import { suggestions as catalogSuggestions } from '../lib/browse';
+import type { MetaField, PlainVideo } from '../lib/types';
 import { Field, useLanguage } from '../lib/ui';
 
 const MetadataFields = function ({
   fields,
+  videos = [],
   value,
   onChange
 }: {
   fields: MetaField[];
+  videos?: PlainVideo[];
   value: Record<string, unknown>;
   onChange: (value: Record<string, unknown>) => void;
 }) {
   const { t, language } = useLanguage();
+  const suggestions = useMemo(
+    () =>
+      new Map(
+        fields.map((field) => [
+          field.key,
+          field.options || field.type === 'boolean' ? [] : catalogSuggestions(videos, field)
+        ])
+      ),
+    [fields, videos]
+  );
+
   return (
     <>
       {fields.map((field) => (
         <Field key={field.key} label={`${field.name[language]}${field.required ? ' *' : ''}`}>
-          <MetaInput field={field} value={value[field.key]} onChange={(v) => onChange({ ...value, [field.key]: v })} />
+          <MetaInput
+            suggestions={suggestions.get(field.key)}
+            field={field}
+            value={value[field.key]}
+            onChange={(v) => onChange({ ...value, [field.key]: v })}
+          />
           {field.multiple && !field.options && <small>{t('Ein Wert pro Zeile.', 'One value per line.')}</small>}
         </Field>
       ))}
@@ -25,16 +45,19 @@ const MetadataFields = function ({
 
 const MetaInput = function ({
   field,
+  suggestions = [],
   value,
   onChange,
   id
 }: {
   field: MetaField;
+  suggestions?: readonly string[];
   id?: string;
   value: unknown;
   onChange: (value: unknown) => void;
 }) {
   const { t, language } = useLanguage();
+  const list = useId();
   if (field.options) {
     if (field.multiple) {
       const selected = Array.isArray(value) ? value : [];
@@ -80,24 +103,49 @@ const MetaInput = function ({
       </select>
     );
   }
-  if (field.multiple)
+  if (field.multiple) {
+    const lines: string[] = Array.isArray(value) ? value.map(String) : [];
+    const query = lines.at(-1)?.trim().toLowerCase() ?? '';
+    const matches = suggestions
+      .filter((item) => item.toLowerCase().includes(query) && !lines.includes(item))
+      .slice(0, 6);
     return (
-      <textarea
-        id={id}
-        aria-label={`${field.name[language]}${field.required ? ' *' : ''}`}
-        required={field.required}
-        value={Array.isArray(value) ? value.join('\n') : ''}
-        onChange={(e) => onChange(e.target.value.split('\n'))}
-        onBlur={() =>
-          onChange(
-            (Array.isArray(value) ? value : [])
-              .map((v) => String(v).trim())
-              .filter(Boolean)
-              .map((v) => (field.type === 'number' ? Number(v) : v))
-          )
-        }
-      />
+      <>
+        <textarea
+          id={id}
+          aria-label={`${field.name[language]}${field.required ? ' *' : ''}`}
+          required={field.required}
+          value={Array.isArray(value) ? value.join('\n') : ''}
+          onChange={(e) => onChange(e.target.value.split('\n'))}
+          onBlur={() =>
+            onChange(
+              (Array.isArray(value) ? value : [])
+                .map((v) => String(v).trim())
+                .filter(Boolean)
+                .map((v) => (field.type === 'number' ? Number(v) : v))
+            )
+          }
+        />
+        {matches.length > 0 && (
+          <div className="meta-suggestions">
+            {matches.map((item) => (
+              <button
+                key={item}
+                type="button"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => {
+                  const previous = query && !suggestions.includes(lines.at(-1)!) ? lines.slice(0, -1) : lines;
+                  onChange([...previous.filter(Boolean), item, '']);
+                }}
+              >
+                {item}
+              </button>
+            ))}
+          </div>
+        )}
+      </>
     );
+  }
   if (field.type === 'boolean')
     return (
       <select
@@ -112,36 +160,46 @@ const MetaInput = function ({
       </select>
     );
   return (
-    <input
-      id={id}
-      required={field.required}
-      type={
-        field.type === 'number'
-          ? 'number'
-          : field.type === 'date'
-            ? 'date'
-            : field.type === 'datetime'
-              ? 'datetime-local'
-              : 'text'
-      }
-      step={field.type === 'number' ? 'any' : field.type === 'datetime' ? '1' : undefined}
-      value={
-        field.type === 'datetime' && value && Number.isFinite(Date.parse(String(value)))
-          ? new Date(Date.parse(String(value)) - new Date(String(value)).getTimezoneOffset() * 60000)
-              .toISOString()
-              .slice(0, 19)
-          : String(value ?? '')
-      }
-      onChange={(e) =>
-        onChange(
-          field.type === 'number' && e.target.value !== ''
-            ? Number(e.target.value)
-            : field.type === 'datetime' && e.target.value
-              ? new Date(e.target.value).toISOString()
-              : e.target.value
-        )
-      }
-    />
+    <>
+      <input
+        list={suggestions.length ? list : undefined}
+        id={id}
+        required={field.required}
+        type={
+          field.type === 'number'
+            ? 'number'
+            : field.type === 'date'
+              ? 'date'
+              : field.type === 'datetime'
+                ? 'datetime-local'
+                : 'text'
+        }
+        step={field.type === 'number' ? 'any' : field.type === 'datetime' ? '1' : undefined}
+        value={
+          field.type === 'datetime' && value && Number.isFinite(Date.parse(String(value)))
+            ? new Date(Date.parse(String(value)) - new Date(String(value)).getTimezoneOffset() * 60000)
+                .toISOString()
+                .slice(0, 19)
+            : String(value ?? '')
+        }
+        onChange={(e) =>
+          onChange(
+            field.type === 'number' && e.target.value !== ''
+              ? Number(e.target.value)
+              : field.type === 'datetime' && e.target.value
+                ? new Date(e.target.value).toISOString()
+                : e.target.value
+          )
+        }
+      />
+      {suggestions.length > 0 && (
+        <datalist id={list}>
+          {suggestions.map((item) => (
+            <option key={item} value={item} />
+          ))}
+        </datalist>
+      )}
+    </>
   );
 };
 

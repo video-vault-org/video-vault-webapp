@@ -31,6 +31,7 @@ const summaries: Record<string, string> = {
   'POST /api/video/upload/:videoId': 'Upload temporary video and thumbnail files',
   'POST /api/video/upload/:videoId/start': 'Reserve a bounded packet upload and check encrypted sizes',
   'PUT /api/video/upload/:videoId/:uploadId/:kind': 'Store and acknowledge one encrypted upload packet',
+  'POST /api/video/upload/:videoId/:uploadId/resume': 'Reauthorize an interrupted upload and get confirmed ciphertext offsets',
   'POST /api/video/upload/:videoId/:uploadId/complete': 'Complete packet upload and stage files for submit',
   'DELETE /api/video/upload/:videoId/:uploadId': 'Discard upload session and partial files',
   'POST /api/video/submit': 'Submit a new video',
@@ -46,6 +47,7 @@ const summaries: Record<string, string> = {
   'GET /api/video/file/:videoId': 'Download encrypted video bytes',
   'GET /api/video/thumbnail/:videoId': 'Download encrypted thumbnail bytes',
   'GET /api/video/:since': 'Find video changes, including permanent deletion tombstones',
+  'POST /api/room': 'Create, join, synchronize or leave a temporary watch party',
   'POST /api/comment/submit': 'Post a comment',
   'GET /api/comments/:videoId': 'List comments, newest first, with cursor pagination',
   'PATCH /api/comment/change/own/:commentId': 'Change your own comment',
@@ -89,7 +91,7 @@ const registerDocumentation = function (
       const method = Array.isArray(route.method) ? route.method[0] : route.method;
       const hooks = route.onRequest ? (Array.isArray(route.onRequest) ? route.onRequest : [route.onRequest]) : [];
       const roles = hooks.flatMap((hook) => (hook as Partial<ReturnType<typeof authorization>>).requiredRoles ?? []);
-      const tag = publicRoute ? 'Authentication' : url.startsWith('/api/user/') ? 'Users' : url.startsWith('/api/video/') ? 'Videos' : 'Comments';
+      const tag = publicRoute ? 'Authentication' : url.startsWith('/api/user/') ? 'Users' : url.startsWith('/api/video/') || url === '/api/room' ? 'Videos' : 'Comments';
       let description = bootstrap
         ? 'Public. Returns protocol version 1, the configured application title, frontend metadata settings and the stable public instance salt as 64 hexadecimal characters. Cache-Control: no-store. No authentication required.'
         : login
@@ -106,6 +108,8 @@ const registerDocumentation = function (
         description += ' Requires oldLoginHash derived from your current password in the JSON body. Verification shares login failure counters and lock durations. A successful deletion clears your comments and revokes all your sessions.';
       if (url === '/api/user/initialize-keys')
         description += ' Stores the first wrapped archive keys and password-key salt for the current admin only. Requires an empty userKey; concurrent or repeated initialization returns 409. The login proof is unchanged.';
+      if (url === '/api/room')
+        description += ' Omit roomId to create a room. Send a per-tab clientId and the videoId. Any member can send playback updates or leave. An unchanged revision waits up to 12 seconds. Names, position and state are shared in memory.';
       if (url.includes('/own/')) description += ' Only comments belonging to the current user can be changed.';
       if (url === '/api/video/change/files/:videoId')
         description += ' Upload first. Supply videoMimeType and/or thumbnailMimeType, plus lastModified and hmac. Only selected files are replaced. Failures may leave partial Storage changes; temporary files remain for retry.';

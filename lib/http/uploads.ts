@@ -113,6 +113,23 @@ class UploadStore {
     return uploadId;
   }
 
+  /** Reports the actual persisted sizes, including packets whose acknowledgement was lost. */
+  public async offsets(videoId: string, uploadId: string): Promise<{ video: number; thumbnail: number }> {
+    return this.withSession(videoId, uploadId, async (session) => {
+      const result = { video: 0, thumbnail: 0 };
+      for (const { kind } of session.files) {
+        const path = session.complete ? join(this.directory, `${videoId}.${kind}`) : this.partPath(uploadId, kind);
+        try {
+          result[kind] = (await stat(path)).size;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') throw new HttpError(404, 'Upload expired');
+          throw error;
+        }
+      }
+      return result;
+    });
+  }
+
   /** Writes at the expected offset. Repeating the same bytes is safe after an acknowledgement was lost. */
   public async append(videoId: string, uploadId: string, kind: UploadFile['kind'], offset: number, data: Buffer): Promise<number> {
     if (!Buffer.isBuffer(data) || !data.length || data.length > UPLOAD_PART_BYTES || !Number.isSafeInteger(offset) || offset < 0) throw new HttpError(400, 'Invalid upload part');

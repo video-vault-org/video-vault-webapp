@@ -19,6 +19,7 @@ import { TransferStore } from './transfers';
 import { userRoutes } from './routes/users';
 import { videoRoutes } from './routes/videos';
 import { commentRoutes } from './routes/comments';
+import { roomRoutes } from './routes/rooms';
 import { Type, object, text, username, errorResponses } from './validation';
 import { loggingOptions, HttpLogController } from './logging';
 import { registerDocumentation } from './documentation';
@@ -213,9 +214,21 @@ const createApp = function (
       return session ? { authenticated: true, csrfToken: session.csrfToken, expiresAt: session.expiresAt } : { authenticated: false, csrfToken: cookies.challenge(reply), expiresAt: null };
     });
 
-    /** POST /login — Public with a pre-login CSRF challenge. Creates a new HttpOnly session cookie. */
+    let activeLogins = 0;
+
+    /** POST /login — Public with a pre-login CSRF challenge. Limits concurrent credential checks to four per app, including queued attempts. */
     routes.post('/login', { schema: { body: object({ username, loginHash: text }), response: { 200: object({ authenticated: Type.Literal(true), csrfToken: text, expiresAt: Type.Number() }), ...errorResponses } } }, async (request, reply) => {
-      const sessionId = await auth.login(request.body);
+      if (activeLogins >= 4) {
+        reply.header('Retry-After', '1');
+        throw new HttpError(429, 'Too many concurrent login attempts');
+      }
+      let sessionId: string | null;
+      activeLogins++;
+      try {
+        sessionId = await auth.login(request.body);
+      } finally {
+        activeLogins--;
+      }
       if (!sessionId) throw new HttpError(401, 'Invalid credentials or account locked');
       const session = await auth.findSession({ sessionId });
       if (!session) throw new HttpError(401, 'Session revoked');
@@ -245,6 +258,8 @@ const createApp = function (
   app.register(async (router) => videoRoutes(router, videos, auth, uploads, transfers), { prefix: '/api/video' });
 
   app.register(async (router) => commentRoutes(router, comments, videos, auth), { prefix: '/api' });
+
+  app.register(async (router) => roomRoutes(router, videos), { prefix: '/api' });
 
   app.register(async (router) => {
     const html = frontend?.html ?? setPageTitle(await readFile(resolve(staticDirectory, 'index.html'), 'utf8'), title);

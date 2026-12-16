@@ -65,6 +65,25 @@ const videoRoutes = function (app: FastifyInstance, videos: VideoService, auth: 
     }
   );
 
+  /** POST /api/video/upload/:videoId/:uploadId/resume — Editors only. Reauthorizes an interrupted transfer and returns persisted encrypted bytes per file. */
+  router.post(
+    '/upload/:videoId/:uploadId/resume',
+    {
+      onRequest: editor,
+      schema: {
+        params: sessionParams,
+        response: { 200: object({ video: Type.Integer(), thumbnail: Type.Integer(), maxPartBytes: Type.Integer() }), ...errorResponses }
+      }
+    },
+    async (request) => {
+      const { videoId, uploadId } = request.params;
+      if ((await videos.findVideo({ videoId }))?.deleted) throw new HttpError(409, 'Video ID belongs to a deleted video');
+      const offsets = await uploads.offsets(videoId, uploadId);
+      transfers.create({ id: uploadId, session: request.authSession!, sessionId: request.sessionId, videoId, kind: 'upload', revision: request.transferRevision });
+      return { ...offsets, maxPartBytes: UPLOAD_PART_BYTES };
+    }
+  );
+
   /** PUT /api/video/upload/:videoId/:uploadId/:kind?offset=N — Editors only. Stores at most 120 complete encrypted chunks (below 4 MiB); matching retries are idempotent. X-Video-Transfer reuses the session-bound start authorization. */
   router.put(
     '/upload/:videoId/:uploadId/:kind',

@@ -41,6 +41,9 @@ const LanguageProvider = function ({ children }: { children: ReactNode }) {
 const useLanguage = () => useContext(LanguageContext);
 
 const errorText = function (error: unknown, t: T) {
+  if (error instanceof ApiError && error.status === 429) {
+    return t('Zu viele gleichzeitige Anfragen. Bitte versuche es in Kürze erneut.', 'Too many concurrent requests. Please try again shortly.');
+  }
   if (error instanceof Error && error.message === 'clipboard') {
     return t('Der Link konnte nicht kopiert werden. Bitte kopiere ihn manuell aus dem Textfeld.', 'The link could not be copied. Please copy it manually from the text field.');
   }

@@ -1,0 +1,64 @@
+.upload-progress,
+.frame-picker,
+.batch-import {
+  display: grid;
+  gap: 0.8rem;
+  margin: 1rem 0;
+  min-width: 0;
+}
+.upload-progress progress,
+.batch-import progress {
+  display: block;
+  width: 100%;
+  accent-color: var(--primary);
+}
+.frame-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 0.45rem;
+}
+.frame-options button {
+  padding: 3px;
+  overflow: hidden;
+  flex-direction: column;
+  font-variant-numeric: tabular-nums;
+}
+.frame-options img {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+}
+.frame-options button[aria-pressed='true'] {
+  outline: 2px solid var(--primary);
+  border-color: var(--primary);
+}
+.frame-picker input {
+  accent-color: var(--primary);
+}
+.batch-import li {
+  overflow-wrap: anywhere;
+  margin-bottom: 0.4rem;
+}
+.meta-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-block: 0.5rem;
+}
+.meta-suggestions button {
+  font-size: 0.85rem;
+  padding: 0.4rem 0.7rem;
+}
+
+.frame-picker video {
+  width: 100%;
+  max-height: 12rem;
+  object-fit: contain;
+}
+.frame-picker video[hidden] {
+  display: none;
+}
+.batch-import pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

@@ -67,7 +67,7 @@ test('prepares media only after the worker handshake and clears all preparation 
   vi.useFakeTimers();
   const result = await mediaUrl(video, keys);
   expect(result.url).toMatch(/^\/__media\/[^/]+\/v1\/owner$/);
-  expect(openMedia).toHaveBeenCalledExactlyOnceWith(video, keys);
+  expect(openMedia).toHaveBeenCalledExactlyOnceWith(video, keys, undefined);
   expect(worker.postMessage).toHaveBeenCalledExactlyOnceWith({ type: 'vault:client' }, [channels[0].port2]);
   expect(channels[0].port1.close).toHaveBeenCalledOnce();
   expect(vi.getTimerCount()).toBe(1);

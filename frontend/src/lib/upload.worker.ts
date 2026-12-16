@@ -8,6 +8,7 @@ interface EncryptionRequest {
   identity: string;
   key: CryptoKey;
   partBytes: number;
+  resume?: { wrapped: Uint8Array; offset: number };
 }
 
 const worker = self as unknown as {
@@ -25,9 +26,9 @@ worker.onmessage = (event) => {
   }
   if (running) return;
   running = true;
-  const { file, kind, identity, key, partBytes } = event.data;
+  const { file, kind, identity, key, partBytes, resume } = event.data;
   void pumpEncryption(
-    encryptionPackets(file, kind, identity, key, partBytes),
+    encryptionPackets(file, kind, identity, key, partBytes, resume),
     (packet, offset) =>
       new Promise<void>((resolve, reject) => {
         const end = offset + packet.byteLength;
@@ -38,7 +39,8 @@ worker.onmessage = (event) => {
         };
         worker.postMessage({ type: 'packet', offset, data: packet.buffer }, [packet.buffer]);
       }),
-    (bytes) => worker.postMessage({ type: 'progress', bytes })
+    (bytes) => worker.postMessage({ type: 'progress', bytes }),
+    resume?.offset
   ).then(
     () => worker.postMessage({ type: 'done' }),
     (error: unknown) => worker.postMessage({ type: 'error', failure: serializeWorkerFailure(error) })

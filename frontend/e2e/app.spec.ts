@@ -170,7 +170,7 @@ test('posts, edits and soft-deletes authenticated encrypted comments', async ({ 
   await login(page);
   await page.getByRole('button', { name: 'Mehr Details', exact: true }).first().click();
   await page.getByRole('button', { name: 'Kommentare', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Kommentare', exact: true });
+  const dialog = page.getByRole('region', { name: 'Kommentare', exact: true });
   await dialog.getByLabel('Dein Kommentar').fill('Browser encrypted comment');
   await dialog.getByRole('button', { name: 'Speichern', exact: true }).click();
   await expect(dialog.getByText('Browser encrypted comment', { exact: true })).toBeVisible();
@@ -181,7 +181,7 @@ test('posts, edits and soft-deletes authenticated encrypted comments', async ({ 
     await login(reader, 'reader');
     await reader.getByRole('button', { name: 'Mehr Details', exact: true }).first().click();
     await reader.getByRole('button', { name: 'Kommentare', exact: true }).click();
-    const observed = reader.getByRole('dialog', { name: 'Kommentare', exact: true });
+    const observed = reader.getByRole('region', { name: 'Kommentare', exact: true });
     await expect(observed.getByText('Browser encrypted comment', { exact: true })).toBeVisible();
     await expect(observed.locator('.comment small')).toContainText('Alex Morgan');
     await expect(observed.getByRole('button', { name: 'Bearbeiten', exact: true })).toBeDisabled();
@@ -248,6 +248,8 @@ test('analyzes local MP4, encrypts upload, changes metadata/files and deletes th
   const downloadStatus = page.getByRole('dialog').getByRole('region', { name: 'Video-Download', exact: true });
   await expect(downloadStatus).toBeVisible();
   await expect(downloadStatus.getByRole('status')).toHaveText(/^Download: \d+%$/);
+  page.once('dialog', (dialog) => dialog.accept());
+
   await page.getByRole('dialog').getByRole('button', { name: 'Schließen', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Video-Download', exact: true })).toHaveCount(0);
   const cancellation = page.getByRole('status', { name: 'Download abgebrochen', exact: true });
@@ -273,6 +275,7 @@ test('analyzes local MP4, encrypts upload, changes metadata/files and deletes th
   const downloadedFile = await downloaded;
   expect((await readFile((await downloadedFile.path())!)).equals(largeVideo)).toBe(true);
   await expect(page.getByRole('dialog').getByRole('region', { name: 'Video-Download', exact: true })).toContainText('Alle Daten an den Browser übertragen.');
+  await page.getByText('Weitere Aktionen', {exact:true}).click();
   await page.getByRole('button', { name: 'Bearbeiten', exact: true }).click();
   dialog = page.getByRole('dialog', { name: 'Video bearbeiten', exact: true });
   await expect(dialog.getByRole('combobox', { name: 'Kategorie' })).toHaveValue('Travel');
@@ -298,6 +301,7 @@ test('analyzes local MP4, encrypts upload, changes metadata/files and deletes th
   const deletion = page.waitForRequest(
     (request) => request.method() === 'DELETE' && request.url().includes('/api/video/delete/')
   );
+  await page.getByText('Weitere Aktionen', {exact:true}).click();
   await page.getByRole('button', { name: 'Löschen', exact: true }).click();
   const deletedRequest = await deletion;
   const deletedId = new URL(deletedRequest.url()).pathname.split('/').at(-1);
@@ -604,5 +608,35 @@ test('session renewal in another tab preserves unlocked playback while logout st
     await expect(second.getByRole('button', { name: 'Anmelden', exact: true })).toBeVisible();
   } finally {
     await second.close();
+  }
+});
+
+test('two signed-in viewers can join a temporary room and seek in either direction', async ({ page, browser }) => {
+  test.setTimeout(120000);
+  await login(page, 'reader');
+  await page.getByRole('button', { name: 'Mehr Details', exact: true }).first().click();
+  const created = page.waitForResponse(response => response.url().endsWith('/api/room'));
+  await page.getByRole('button', { name: 'Kinoabend starten' }).click();
+  const response = await created;
+  const { roomId } = await response.json();
+  const { videoId } = response.request().postDataJSON();
+  const other = await browser.newContext({ baseURL: new URL(page.url()).origin });
+  try {
+    const guest = await other.newPage();
+    await login(guest);
+    const first = page.locator('video');
+    const duration = await first.evaluate((video: HTMLVideoElement) => video.duration);
+    await guest.evaluate(hash => { location.hash = hash; }, '/video/' + videoId + '?room=' + roomId);
+    await guest.getByRole('button', { name: 'Kinoabend beitreten' }).click();
+    await expect(guest.getByRole('button', { name: 'Raumlink kopieren' })).toBeEnabled();
+    const second = guest.locator('video');
+    for (const [source, target, time] of [[first, second, duration * 0.6], [second, first, duration * 0.2]] as const) {
+      await source.evaluate((video: HTMLVideoElement, value) => { video.currentTime = value; }, time);
+      await expect.poll(() => target.evaluate((video: HTMLVideoElement) => video.currentTime)).toBeCloseTo(time, 1);
+    }
+    await guest.getByRole('button', { name: 'Verlassen', exact: true }).click();
+    await expect(guest.getByRole('button', { name: 'Kinoabend beitreten' })).toBeVisible();
+  } finally {
+    await other.close();
   }
 });

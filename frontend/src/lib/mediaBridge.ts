@@ -10,6 +10,7 @@ interface DownloadState {
   total: number;
   status: 'starting' | 'streaming' | 'complete' | 'error' | 'cancelled';
   reason?: string;
+  startedAt?: number;
 }
 
 interface DownloadJob extends DownloadState {
@@ -34,7 +35,7 @@ let heartbeat: ReturnType<typeof setInterval> | undefined;
 let mediaGeneration = 0;
 
 const publish = function () {
-  snapshot = [...downloads.values()].map(({ id, mediaId, title, received, total, status, reason }) => ({ id, mediaId, title, received, total, status, reason }));
+  snapshot = [...downloads.values()].map(({ id, mediaId, title, received, total, status, reason, startedAt }) => ({ id, mediaId, title, received, total, status, reason, startedAt }));
   for (const listener of listeners) listener();
 };
 
@@ -254,7 +255,7 @@ const installMediaBridge = function () {
   };
 };
 
-const mediaUrl = async function (video: PlainVideo, keys: Keys) {
+const mediaUrl = async function (video: PlainVideo, keys: Keys, namespace?: string) {
   clearMediaEntries('replaced');
   const generation = ++mediaGeneration;
   let stage = 'worker-ready';
@@ -326,7 +327,7 @@ const mediaUrl = async function (video: PlainVideo, keys: Keys) {
     // noinspection JSUnusedAssignment used in catch
     stage = 'file-open';
     const id = crypto.randomUUID();
-    const reader = await openMedia(video, keys);
+    const reader = await openMedia(video, keys, namespace);
     if (generation !== mediaGeneration) {
       reader.dispose();
       throw new DOMException('Aborted', 'AbortError');

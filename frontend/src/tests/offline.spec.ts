@@ -1,0 +1,109 @@
+// @vitest-environment node
+import { beforeEach, expect, test, vi } from 'vitest';
+import { request } from '../lib/api';
+import { createKeys, encrypt, encryptText, sign, STRIDE, WRAPPED } from '../lib/crypto';
+import { get, saveThumbnail, offlineManifest, offlinePacket, removePrefix, saveCatalog, storageSummary, writeOffline } from '../lib/cache';
+import { checkArchive, checkVideoFile } from '../lib/offline';
+import { openMedia, range } from '../lib/ranges';
+import { TRANSFER_CHUNKS, TRANSFER_PLAINTEXT_BYTES } from '../lib/transferSizing';
+import { video as sample } from './fixtures';
+import type { Keys, Video } from '../lib/types';
+
+vi.mock('../lib/api', () => ({ request: vi.fn() }));
+
+let keys: Keys;
+let video: Video;
+let cipher: Uint8Array<ArrayBuffer>;
+const namespace = 'test:user:';
+const options = { namespace, approve: () => true };
+const controller = new AbortController();
+const plain = new Uint8Array(TRANSFER_PLAINTEXT_BYTES + 31).fill(25);
+
+beforeEach(async () => {
+  await removePrefix('');
+  keys = await createKeys();
+  const { plainTitle, plainDescription, ...metadata } = sample;
+  video = {
+    ...metadata,
+    title: await encryptText(plainTitle, 'title', sample.videoId, keys),
+    description: await encryptText(plainDescription, 'description', sample.videoId, keys)
+  };
+  video.hmac = await sign(video, keys);
+  await saveCatalog(namespace, { videos: [video], since: '0' }, []);
+  cipher = new Uint8Array(await (await encrypt(new Blob([plain]), 'video', 'v1.video', keys)).arrayBuffer());
+  vi.mocked(request).mockImplementation(async (path, init) => {
+    if (path === '/api/video/0') return Response.json([video]);
+    if (path.includes('/thumbnail/')) return new Response(await encrypt(new Blob(['thumb']), 'thumbnail', 'v1.thumbnail', keys));
+    if (path.includes('/comments/')) return Response.json({ comments: [], cursor: '' });
+    if (init?.method === 'HEAD') return new Response(null, { headers: { 'Content-Length': String(cipher.length), 'X-Video-Transfer': 'test' } });
+    const [from, to] = range(new Headers(init?.headers).get('Range'), cipher.length);
+    return new Response(cipher.slice(from, to + 1), { status: 206, headers: { 'Content-Range': `bytes ${from}-${to}/${cipher.length}` } });
+  });
+});
+
+test('saves only verified encrypted packets and reads across packet boundaries without network access', async () => {
+  const progress = vi.fn();
+  await checkVideoFile(video, keys, controller.signal, progress, options);
+  expect(progress).toHaveBeenLastCalledWith(1);
+  const manifest = (await offlineManifest(namespace, video))!;
+  expect(manifest.size).toEqual(cipher.length);
+  expect(await offlineManifest('test:other:', video)).toBeUndefined();
+  expect(await offlineManifest(namespace, { ...video, hmac: 'changed' })).toBeUndefined();
+  expect(await offlinePacket(namespace, manifest, 1)).toEqual(cipher.slice(WRAPPED + TRANSFER_CHUNKS * STRIDE));
+  expect((await storageSummary(namespace)).videos).toHaveLength(1);
+  vi.mocked(request).mockClear().mockRejectedValue(new Error('offline'));
+  const player = await openMedia(video, keys, namespace);
+  const start = TRANSFER_PLAINTEXT_BYTES - 15;
+  await player.renewTransfer();
+  expect(await player.read(start, plain.length - 1)).toEqual(plain.slice(start));
+  expect(request).not.toHaveBeenCalled();
+  await writeOffline(namespace, manifest, 'remove');
+  expect(await offlineManifest(namespace, video)).toBeUndefined();
+  await expect(offlinePacket(namespace, manifest, 0)).rejects.toThrow('offline-packet');
+});
+
+test('never publishes a corrupted or cancelled film and rejects stale writes after deletion', async () => {
+  const abort = new AbortController();
+  await expect(checkVideoFile(video, keys, abort.signal, () => abort.abort(), options)).rejects.toMatchObject({ name: 'AbortError' });
+  expect(await offlineManifest(namespace, video)).toBeUndefined();
+  cipher[cipher.length - 1] ^= 1;
+  await expect(checkVideoFile(video, keys, controller.signal, vi.fn(), options)).rejects.toThrow();
+  expect(await offlineManifest(namespace, video)).toBeUndefined();
+  cipher[cipher.length - 1] ^= 1;
+  await checkVideoFile(video, keys, controller.signal, vi.fn(), options);
+  const manifest = (await offlineManifest(namespace, video))!;
+  await saveCatalog(namespace, { videos: [], since: '1' }, [video.videoId]);
+  expect(await offlineManifest(namespace, video)).toBeUndefined();
+  await expect(writeOffline(namespace, manifest, 'finish')).rejects.toThrow('offline-version');
+  await expect(offlinePacket(namespace, manifest, 0)).rejects.toThrow('offline-packet');
+});
+
+test('reports server corruption independently of previously saved offline files', async () => {
+  const failed = vi.fn();
+  const progress = vi.fn();
+  expect(await checkArchive(keys, controller.signal, progress, failed)).toBe(1);
+  expect(failed).not.toHaveBeenCalled();
+  expect(progress).toHaveBeenLastCalledWith(1);
+  cipher[cipher.length - 1] ^= 1;
+  await checkArchive(keys, controller.signal, progress, failed);
+  expect(failed).toHaveBeenCalledWith(video.videoId, 'video');
+  video.recorded = new Date().toISOString();
+  await checkArchive(keys, controller.signal, progress, failed);
+  expect(failed).toHaveBeenLastCalledWith(video.videoId, 'metadata');
+});
+
+test('backfills revisions on first sync, then applies only changed revisions to guard thumbnail writes', async () => {
+  const scope = 'old:user:';
+  const other = { ...video, videoId: 'v2' };
+  const catalog = { videos: [video, other], since: '0' };
+  await saveCatalog(scope, catalog, [], []);
+  const updated = { ...video, lastModified: '2026-02-20T01:00:00Z' };
+  await saveCatalog(scope, { videos: [updated, other], since: '1' }, [], [updated]);
+  const thumbnail = new Blob(['encrypted']);
+  await saveThumbnail(scope, video.videoId, video.lastModified, thumbnail);
+  expect(await get(scope + 'thumb:' + video.videoId)).toBeUndefined();
+  await saveThumbnail(scope, updated.videoId, updated.lastModified, thumbnail);
+  await saveThumbnail(scope, other.videoId, other.lastModified, thumbnail);
+  expect(await get(scope + 'thumb:' + video.videoId)).toHaveProperty('version', updated.lastModified);
+  expect(await get(scope + 'thumb:' + other.videoId)).toHaveProperty('version', other.lastModified);
+});
