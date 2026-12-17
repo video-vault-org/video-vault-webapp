@@ -2,8 +2,18 @@
 import { beforeEach, expect, test, vi } from 'vitest';
 import { request } from '../lib/api';
 import { createKeys, encrypt, encryptText, sign, STRIDE, WRAPPED } from '../lib/crypto';
-import { get, saveThumbnail, offlineManifest, offlinePacket, removePrefix, saveCatalog, storageSummary, writeOffline } from '../lib/cache';
-import { checkArchive, checkVideoFile } from '../lib/offline';
+import {
+  get,
+  saveThumbnail,
+  offlineManifest,
+  offlinePacket,
+  removePrefix,
+  saveCatalog,
+  storageSummary,
+  writeOffline
+} from '../lib/cache';
+import { fingerprint } from '../lib/uploadResume';
+import { checkArchive, checkVideoFile, planArchive } from '../lib/offline';
 import { openMedia, range } from '../lib/ranges';
 import { TRANSFER_CHUNKS, TRANSFER_PLAINTEXT_BYTES } from '../lib/transferSizing';
 import { video as sample } from './fixtures';
@@ -20,6 +30,7 @@ const controller = new AbortController();
 const plain = new Uint8Array(TRANSFER_PLAINTEXT_BYTES + 31).fill(25);
 
 beforeEach(async () => {
+  vi.mocked(request).mockClear();
   await removePrefix('');
   keys = await createKeys();
   const { plainTitle, plainDescription, ...metadata } = sample;
@@ -33,11 +44,16 @@ beforeEach(async () => {
   cipher = new Uint8Array(await (await encrypt(new Blob([plain]), 'video', 'v1.video', keys)).arrayBuffer());
   vi.mocked(request).mockImplementation(async (path, init) => {
     if (path === '/api/video/0') return Response.json([video]);
-    if (path.includes('/thumbnail/')) return new Response(await encrypt(new Blob(['thumb']), 'thumbnail', 'v1.thumbnail', keys));
+    if (path.includes('/thumbnail/'))
+      return new Response(await encrypt(new Blob(['thumb']), 'thumbnail', 'v1.thumbnail', keys));
     if (path.includes('/comments/')) return Response.json({ comments: [], cursor: '' });
-    if (init?.method === 'HEAD') return new Response(null, { headers: { 'Content-Length': String(cipher.length), 'X-Video-Transfer': 'test' } });
+    if (init?.method === 'HEAD')
+      return new Response(null, { headers: { 'Content-Length': String(cipher.length), 'X-Video-Transfer': 'test' } });
     const [from, to] = range(new Headers(init?.headers).get('Range'), cipher.length);
-    return new Response(cipher.slice(from, to + 1), { status: 206, headers: { 'Content-Range': `bytes ${from}-${to}/${cipher.length}` } });
+    return new Response(cipher.slice(from, to + 1), {
+      status: 206,
+      headers: { 'Content-Range': `bytes ${from}-${to}/${cipher.length}` }
+    });
   });
 });
 
@@ -64,7 +80,9 @@ test('saves only verified encrypted packets and reads across packet boundaries w
 
 test('never publishes a corrupted or cancelled film and rejects stale writes after deletion', async () => {
   const abort = new AbortController();
-  await expect(checkVideoFile(video, keys, abort.signal, () => abort.abort(), options)).rejects.toMatchObject({ name: 'AbortError' });
+  await expect(checkVideoFile(video, keys, abort.signal, () => abort.abort(), options)).rejects.toMatchObject({
+    name: 'AbortError'
+  });
   expect(await offlineManifest(namespace, video)).toBeUndefined();
   cipher[cipher.length - 1] ^= 1;
   await expect(checkVideoFile(video, keys, controller.signal, vi.fn(), options)).rejects.toThrow();
@@ -106,4 +124,95 @@ test('backfills revisions on first sync, then applies only changed revisions to 
   await saveThumbnail(scope, other.videoId, other.lastModified, thumbnail);
   expect(await get(scope + 'thumb:' + video.videoId)).toHaveProperty('version', updated.lastModified);
   expect(await get(scope + 'thumb:' + other.videoId)).toHaveProperty('version', other.lastModified);
+});
+
+test('estimates only missing entries and streams the exact upload fingerprint across transport boundaries', async () => {
+  const signal = controller.signal;
+  const data = new Uint8Array(4 * 1024 ** 2 + 57);
+  data.fill(13, 4096);
+  cipher = new Uint8Array(await (await encrypt(new Blob([data]), 'video', 'v1.video', keys)).arrayBuffer());
+  vi.mocked(request).mockResolvedValueOnce(
+    Response.json([video, { ...video, deleted: true }, { ...video, meta: { __fingerprint: 'known' } }])
+  );
+  const plan = await planArchive({ full: false, duration: false, fingerprint: true }, signal, vi.fn());
+  expect(plan.videos).toEqual([video]);
+  expect(plan.bytes).toBe(cipher.length);
+  const handler = vi.mocked(request).getMockImplementation()!;
+  const expected = await fingerprint(new Blob([data]), keys, signal);
+  let patched;
+  vi.mocked(request).mockImplementation(async (path, init) => {
+    if (init?.method !== 'PATCH') return handler(path, init);
+    patched = JSON.parse(String(init.body));
+    return new Response(null, { status: 204 });
+  });
+  const saved = vi.fn(),
+    failed = vi.fn();
+  await checkArchive(keys, signal, vi.fn(), failed, { plan, current: vi.fn(), saved });
+  expect(failed).not.toHaveBeenCalled();
+  expect(saved).toHaveBeenCalledOnce();
+  expect(patched).toMatchObject({ metadata: { ...video.meta, __fingerprint: expected }, expectedHmac: video.hmac });
+  expect(vi.mocked(request).mock.calls.some(([url]) => url.includes('/thumbnail/') || url.includes('/comments/'))).toBe(
+    false
+  );
+});
+
+test('a concurrent change is reported, broken data is not signed and the next entry is still processed', async () => {
+  const handler = vi.mocked(request).getMockImplementation()!;
+  const plan = await planArchive({ full: true, duration: false, fingerprint: true }, controller.signal, vi.fn());
+  plan.videos.unshift({ ...video, hmac: 'broken' });
+  vi.mocked(request).mockImplementation(async (path, init) => {
+    if (init?.method === 'PATCH') throw Object.assign(new Error('stale'), { status: 409 });
+    return handler(path, init);
+  });
+  const failed = vi.fn(),
+    saved = vi.fn();
+  await checkArchive(keys, controller.signal, vi.fn(), failed, { plan, current: vi.fn(), saved });
+  expect(failed.mock.calls).toEqual([
+    ['v1', 'metadata'],
+    ['v1', 'conflict']
+  ]);
+  expect(saved).not.toHaveBeenCalled();
+});
+
+test('cancelling a supplement stops the remaining work before a metadata update', async () => {
+  const abort = new AbortController();
+  const plan = await planArchive({ full: false, duration: false, fingerprint: true }, abort.signal, vi.fn());
+  const saved = vi.fn();
+  await expect(
+    checkArchive(
+      keys,
+      abort.signal,
+      (fraction) => {
+        if (fraction > 0) abort.abort();
+      },
+      vi.fn(),
+      { plan, current: vi.fn(), saved }
+    )
+  ).rejects.toMatchObject({ name: 'AbortError' });
+  expect(saved).not.toHaveBeenCalled();
+});
+
+test('duration alone preserves an existing fingerprint and estimates only the probe', async () => {
+  const { signal } = controller;
+  const known = { ...video, meta: { ...video.meta, __fingerprint: 'existing' } };
+  known.hmac = await sign(known, keys);
+  vi.mocked(request).mockResolvedValueOnce(Response.json([known]));
+  const plan = await planArchive({ full: false, duration: true, fingerprint: false }, signal, vi.fn());
+  expect(plan.bytes).toBe(0);
+  expect(plan.extra).toBe(cipher.length);
+  const handler = vi.mocked(request).getMockImplementation()!;
+  const failed = vi.fn(), saved = vi.fn();
+  vi.doMock('../lib/compatibility', () => ({ inspectSource: async () => ({ duration: 123.5 }) }));
+  try {
+    vi.mocked(request).mockImplementation(async (path, init) => {
+      if (init?.method !== 'PATCH') return handler(path, init);
+      expect(JSON.parse(String(init.body)).metadata).toEqual({ ...known.meta, __duration: 123.5 });
+      return new Response(null, { status: 204 });
+    });
+    await checkArchive(keys, signal, vi.fn(), failed, { plan, current: vi.fn(), saved });
+    expect(failed).not.toHaveBeenCalled();
+    expect(saved).toHaveBeenCalledOnce();
+  } finally {
+    vi.doUnmock('../lib/compatibility');
+  }
 });

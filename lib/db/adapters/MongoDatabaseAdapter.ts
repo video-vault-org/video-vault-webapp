@@ -155,8 +155,11 @@ class MongoDatabaseAdapter implements DatabaseAdapter {
     await this.write(async () => (await this.videos()).updateOne({ videoId, deleted: false }, { $set: { description, lastModified, hmac } }));
   }
 
-  public async changeVideosMetadataByVideoId({ videoId, metadata, lastModified, hmac }: { videoId: string; metadata: Record<string, unknown>; lastModified: Date; hmac: string }): Promise<void> {
-    await this.write(async () => (await this.videos()).updateOne({ videoId, deleted: false }, { $set: { meta: metadata, lastModified, hmac } }));
+  public async changeVideosMetadataByVideoId({ videoId, metadata, lastModified, hmac, expectedHmac }: { videoId: string; metadata: Record<string, unknown>; lastModified: Date; hmac: string; expectedHmac?: string }): Promise<void> {
+    await this.write(async () => {
+      const result = await (await this.videos()).updateOne({ videoId, deleted: false, ...(expectedHmac === undefined ? {} : { hmac: expectedHmac }) }, { $set: { meta: metadata, lastModified, hmac } });
+      if (expectedHmac !== undefined && !result.matchedCount) throw new DatabaseConflictError();
+    });
   }
 
   public async changeVideosMimetypesByVideoId({ videoId, videoMimeType, thumbnailMimeType, lastModified, hmac }: { videoId: string; videoMimeType?: string; thumbnailMimeType?: string; lastModified: Date; hmac: string }): Promise<void> {

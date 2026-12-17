@@ -140,8 +140,8 @@ const videoRoutes = function (app: FastifyInstance, videos: VideoService, auth: 
     return reply.code(204).send(null);
   });
 
-  /** PATCH /api/video/change/metadata/:videoId — Editors only. Updates metadata, modification time and HMAC. */
-  router.patch('/change/metadata/:videoId', { onRequest: editor, schema: { params, body: object({ ...videoChange, metadata }), response: noContent } }, async (request, reply) => {
+  /** PATCH /api/video/change/metadata/:videoId — Editors only. Updates metadata, modification time and HMAC. An optional expectedHmac rejects concurrent changes (409). */
+  router.patch('/change/metadata/:videoId', { onRequest: editor, schema: { params, body: object({ ...videoChange, metadata, expectedHmac: Type.Optional(text) }), response: noContent } }, async (request, reply) => {
     await requireVideo(request.params.videoId);
     await videos.changeVideosMetadata({ ...request.params, ...request.body, lastModified: new Date(request.body.lastModified) });
     return reply.code(204).send(null);
@@ -185,14 +185,19 @@ const videoRoutes = function (app: FastifyInstance, videos: VideoService, auth: 
     return reply.code(204).send(null);
   });
 
-  /** HEAD /api/video/file/:videoId — Any authenticated user. Rechecks access and renews the session on opening a video and before every download. Returns encrypted size and fresh X-Video-Transfer authorization; ranges do not renew expiry. */
-  router.head('/file/:videoId', { config: { swagger: { exposeHeadRoute: true } }, schema: { params, response: { 200: Type.Null(), ...errorResponses } } }, async (request, reply) => {
-    await requireVideo(request.params.videoId);
-    const size = await videos.videoFileSize(request.params);
-    if (size === null) throw new HttpError(404, 'Video file not found');
-    const transferId = transfers.create({ session: request.authSession!, sessionId: request.sessionId, videoId: request.params.videoId, kind: 'download', size, revision: request.transferRevision });
-    return reply.header('X-Video-Transfer', transferId).header('Content-Length', size).header('Accept-Ranges', 'bytes').type('application/octet-stream').send(null);
-  });
+  /** HEAD /api/video/file/:videoId — Any authenticated user. Rechecks access and renews the session on opening a video and before every download. Returns encrypted size and fresh X-Video-Transfer authorization; sizeOnly=1 skips transfer creation. Ranges do not renew expiry. */
+  router.head(
+    '/file/:videoId',
+    { config: { swagger: { exposeHeadRoute: true } }, schema: { params, querystring: object({ sizeOnly: Type.Optional(Type.Literal('1')) }), response: { 200: Type.Null(), ...errorResponses } } },
+    async (request, reply) => {
+      await requireVideo(request.params.videoId);
+      const size = await videos.videoFileSize(request.params);
+      if (size === null) throw new HttpError(404, 'Video file not found');
+      if (request.query.sizeOnly) return reply.header('Content-Length', size).send(null);
+      const transferId = transfers.create({ session: request.authSession!, sessionId: request.sessionId, videoId: request.params.videoId, kind: 'download', size, revision: request.transferRevision });
+      return reply.header('X-Video-Transfer', transferId).header('Content-Length', size).header('Accept-Ranges', 'bytes').type('application/octet-stream').send(null);
+    }
+  );
 
   /** GET /api/video/all — Editors only. Returns all video metadata. */
   router.get('/all', { onRequest: editor, schema: { response: { 200: Type.Array(video), ...errorResponses } } }, async () => (await videos.findAllVideos()).map(publicVideo));

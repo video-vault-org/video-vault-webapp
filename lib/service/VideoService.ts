@@ -88,11 +88,12 @@ class VideoService {
    * @param videoId The ID of the video to update.
    * @param metadata The new additional metadata.
    * @param lastModified The new modification date.
+   * @param expectedHmac If provided, reject stale writes atomically with DatabaseConflictError.
    * @param hmac The HMAC for the updated video metadata.
    * @throws If the database update fails.
    */
-  public async changeVideosMetadata({ videoId, metadata, lastModified, hmac }: { videoId: string; metadata: Record<string, unknown>; lastModified: Date; hmac: string }): Promise<void> {
-    await this.db.changeVideosMetadataByVideoId({ videoId, metadata, lastModified, hmac });
+  public async changeVideosMetadata({ videoId, metadata, lastModified, hmac, expectedHmac }: { videoId: string; metadata: Record<string, unknown>; lastModified: Date; hmac: string; expectedHmac?: string }): Promise<void> {
+    await this.db.changeVideosMetadataByVideoId({ videoId, metadata, lastModified, hmac, expectedHmac });
   }
 
   /**

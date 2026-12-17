@@ -1,20 +1,27 @@
 import { useEffect, useRef, useState } from 'react';
 import { storageSummary, writeOffline, type OfflineManifest } from '../lib/cache';
-import { checkArchive } from '../lib/offline';
+import { checkArchive, planArchive, needsFingerprint, needsDuration, type Part } from '../lib/offline';
 import type { Keys, PlainVideo } from '../lib/types';
 import { Dialog, useLanguage } from '../lib/ui';
 
 interface Props {
+  editor: boolean;
+  synchronize: () => Promise<void>;
   videos: PlainVideo[];
   keys: Keys;
   namespace: string;
   close: () => void;
 }
 
-const StorageManagement = function ({ videos, keys, namespace, close }: Props) {
+const StorageManagement = function ({ editor, synchronize, videos, keys, namespace, close }: Props) {
   const { t, language } = useLanguage();
   const [summary, setSummary] = useState<Awaited<ReturnType<typeof storageSummary>>>();
   const [progress, setProgress] = useState<number>();
+  const [fingerprint, setFingerprint] = useState(false);
+  const [duration, setDuration] = useState(false);
+  const [current, setCurrent] = useState<{ id: string; fraction: number }>();
+  const missingHashes = videos.filter(needsFingerprint).length;
+  const missingLengths = videos.filter(needsDuration).length;
   const [issues, setIssues] = useState<{ id: string; part: string }[]>([]);
   const [result, setResult] = useState('');
   const [error, setError] = useState('');
@@ -31,8 +38,9 @@ const StorageManagement = function ({ videos, keys, namespace, close }: Props) {
     void storageSummary(namespace)
       .then(setSummary)
       .catch(() => setError(t('Speicherdaten nicht verfügbar.', 'Storage information unavailable.')));
-    return () => active.current?.abort();
-  }, [namespace]);
+  }, [namespace, videos]);
+
+  useEffect(() => () => active.current?.abort(), []);
 
   const remove = async function (item: OfflineManifest) {
     setError('');
@@ -45,7 +53,7 @@ const StorageManagement = function ({ videos, keys, namespace, close }: Props) {
     }
   };
 
-  const inspect = async function () {
+  const inspect = async function (full: boolean) {
     if (active.current) return;
     const controller = new AbortController();
     active.current = controller;
@@ -53,30 +61,94 @@ const StorageManagement = function ({ videos, keys, namespace, close }: Props) {
     setResult('');
     setIssues([]);
     setError('');
+    let updated = 0;
     try {
-      const parts = {
+      const plan = await planArchive(
+        { full, fingerprint: editor && fingerprint, duration: editor && duration },
+        controller.signal,
+        setProgress
+      );
+      controller.signal.throwIfAborted();
+      if (!plan.videos.length) {
+        setResult(t('Keine passenden Videos.', 'No matching videos.'));
+        return;
+      }
+      const details = [
+        full
+          ? t('Archiv prüfen', 'Check archive')
+          : t('Fehlende Videoinformationen ergänzen', 'Fill missing video information'),
+        t('Videos insgesamt', 'Total videos') + ' · ' + plan.videos.length,
+        t('Vollständige Video-Downloads', 'Full video downloads') + ' · ' + format(plan.bytes),
+        plan.extra
+          ? t('Zusätzliche Laufzeitanalyse bis zu ', 'Additional duration analysis up to ') + format(plan.extra)
+          : '',
+        plan.unknown ? t('Unbekannte Dateigrößen (zusätzlich): ', 'Unknown file sizes (extra): ') + plan.unknown : '',
+        full
+          ? t(
+              'Hinzu kommen Vorschaubilder, Kommentare und Metadaten.',
+              'Thumbnails, comments and metadata add to this total.'
+            )
+          : t('Hinzu kommen Metadaten.', 'Metadata adds to this total.'),
+        plan.fingerprint || plan.duration
+          ? t(
+              'Ergänzungen werden pro Video gespeichert. Die Synchronisierung entfernt geänderte Offline-Kopien.',
+              'Updates are saved per video. Sync removes offline copies of changed videos.'
+            )
+          : '',
+        t('Jetzt starten?', 'Start now?')
+      ];
+      if (!confirm(details.filter(Boolean).join('\n'))) return;
+      const parts: Record<Part, string> = {
         metadata: t('Metadaten', 'Metadata'),
         comments: t('Kommentare', 'Comments'),
         thumbnail: t('Vorschaubild', 'Thumbnail'),
-        video: 'Video'
+        video: 'Video',
+        duration: t('Laufzeit nicht ermittelbar', 'Duration unavailable'),
+        save: t('Speichern fehlgeschlagen', 'Save failed'),
+        conflict: t('Zwischenzeitlich geändert', 'Changed during analysis')
       };
-      const count = await checkArchive(keys, controller.signal, setProgress, (id, part) => {
-        setIssues((prior) => [...prior, { id, part: parts[part] }]);
-      });
-      setResult(t(`Prüfung abgeschlossen. Untersuchte Einträge: ${count}.`, `Check complete. Entries examined: ${count}.`));
+      const count = await checkArchive(
+        keys,
+        controller.signal,
+        setProgress,
+        (id, part) => {
+          setIssues((prior) => [...prior, { id, part: parts[part] }]);
+        },
+        {
+          plan,
+          current: (id, fraction) => setCurrent({ id, fraction }),
+          saved: () => {
+            updated++;
+          }
+        }
+      );
+      setResult(
+        t(
+          `Abgeschlossen. Untersucht: ${count}. Aktualisiert: ${updated}.`,
+          `Finished. Examined: ${count}. Updated: ${updated}.`
+        )
+      );
     } catch {
-      if (controller.signal.aborted) setResult(t('Prüfung abgebrochen.', 'Check cancelled.'));
+      if (controller.signal.aborted)
+        setResult(t(`Abgebrochen. Aktualisiert: ${updated}.`, `Cancelled. Updated: ${updated}.`));
       else setError(t('Archiv nicht erreichbar.', 'Archive unavailable.'));
     } finally {
+      if (updated) await synchronize();
       active.current = null;
       setProgress(undefined);
+      setCurrent(undefined);
     }
   };
 
   return (
     <Dialog title={t('Speicher und Integrität', 'Storage and integrity')} close={close}>
       <h3>{t('Offline-Daten dieses Kontos', 'Offline data for this account')}</h3>
-      <p className="muted">{t('Geschätzte Datenmenge in diesem Browser, ohne App und Datenbankverwaltung.', 'Estimated data in this browser, excluding app files and database overhead.')}</p>
+      <p className="muted">
+        {t(
+          'Geschätzte Datenmenge in diesem Browser, ohne App und Datenbankverwaltung.',
+          'Estimated data in this browser, excluding app files and database overhead.'
+        )}
+      </p>
       {summary && (
         <>
           <dl className="details">
@@ -115,19 +187,70 @@ const StorageManagement = function ({ videos, keys, namespace, close }: Props) {
         )}
       </p>
       {progress !== undefined ? (
-        <div className="actions">
-          <progress value={progress} max={1} aria-label={t('Prüffortschritt', 'Check progress')} />
-          <span role="status">{Math.floor(progress * 100)} %</span>
-          <button onClick={() => active.current?.abort()}>{t('Abbrechen', 'Cancel')}</button>
+        <div>
+          {current ? (
+            <label>
+              {title(current.id)} · {Math.floor(current.fraction * 100)}% <progress value={current.fraction} max={1} />
+            </label>
+          ) : (
+            <p>{t('Downloadvolumen wird ermittelt …', 'Estimating download size …')}</p>
+          )}
+          <div className="actions">
+            {current && t('Gesamt', 'Overall')}
+            <progress value={progress} max={1} aria-label={t('Prüffortschritt', 'Check progress')} />
+            <span role="status">{Math.floor(progress * 100)} %</span>
+            <button onClick={() => active.current?.abort()}>{t('Abbrechen', 'Cancel')}</button>
+          </div>
         </div>
       ) : (
-        <button onClick={() => void inspect()}>{t('Integritätsprüfung starten', 'Start integrity check')}</button>
+        <>
+          {editor && (
+            <div>
+              <p>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={fingerprint}
+                    onChange={(event) => setFingerprint(event.target.checked)}
+                  />{' '}
+                  {t('Fehlende Dateifingerabdrücke ergänzen', 'Fill missing file fingerprints')}
+                </label>
+              </p>
+              <p>
+                <label>
+                  <input type="checkbox" checked={duration} onChange={(event) => setDuration(event.target.checked)} />{' '}
+                  {t('Fehlende Videolängen ergänzen', 'Fill missing durations')}
+                </label>
+              </p>
+            </div>
+          )}
+          <button onClick={() => void inspect(true)}>{t('Integritätsprüfung starten', 'Start integrity check')}</button>
+          {editor && (
+            <>
+              <h3>{t('Fehlende Videoinformationen ergänzen', 'Fill missing video information')}</h3>
+              <p>
+                {t(
+                  `Ohne Dateifingerabdruck: ${missingHashes} · Ohne Laufzeit: ${missingLengths}`,
+                  `Missing fingerprints: ${missingHashes} · Missing durations: ${missingLengths}`
+                )}
+              </p>
+              <p>
+                {t(
+                  'Wähle oben mindestens eine Angabe aus. Nur betroffene Videos werden untersucht. Ein Fingerabdruck erfordert das ganze Video, die Laufzeit meist nur Ausschnitte. Das Downloadvolumen wird vor dem Start angezeigt.',
+                  'Select at least one option above. Only affected videos are examined. A fingerprint requires the entire video, duration usually needs only parts. You will see the download estimate before starting.'
+                )}
+              </p>
+              <button disabled={!duration && !fingerprint} onClick={() => void inspect(false)}>{t('Ergänzung starten', 'Fill missing information')}</button>
+            </>
+          )}
+        </>
       )}
       {result && <p role="status">{result}</p>}
       {issues.length > 0 && (
         <>
           <p role="alert">
-            {t('Prüfung fehlgeschlagen oder Daten nicht erreichbar', 'Verification failed or data unavailable')} ({issues.length})
+            {t('Prüfung fehlgeschlagen oder Daten nicht erreichbar', 'Verification failed or data unavailable')} (
+            {issues.length})
           </p>
           <ul>
             {issues.map((issue, index) => (

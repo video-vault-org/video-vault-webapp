@@ -441,7 +441,7 @@ const Vault = function ({
         />
       )}
       {storageOpen && (
-        <StorageManagement videos={videos} namespace={namespace} keys={keys} close={() => setStorageOpen(false)} />
+        <StorageManagement editor={user.editor} synchronize={synchronize} videos={videos} namespace={namespace} keys={keys} close={() => setStorageOpen(false)} />
       )}
       {batch && (
         <BatchImport

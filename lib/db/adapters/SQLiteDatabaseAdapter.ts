@@ -257,8 +257,14 @@ class SQLiteDatabaseAdapter implements DatabaseAdapter {
     this.write('UPDATE videos SET description = $2, "lastModified" = $3, hmac = $4 WHERE "videoId" = $1 AND deleted = 0', [videoId, description, lastModified, hmac]);
   }
 
-  public async changeVideosMetadataByVideoId({ videoId, metadata, lastModified, hmac }: { videoId: string; metadata: Record<string, unknown>; lastModified: Date; hmac: string }): Promise<void> {
-    this.write('UPDATE videos SET meta = $2, "lastModified" = $3, hmac = $4 WHERE "videoId" = $1 AND deleted = 0', [videoId, JSON.stringify(metadata), lastModified, hmac]);
+  public async changeVideosMetadataByVideoId({ videoId, metadata, lastModified, hmac, expectedHmac }: { videoId: string; metadata: Record<string, unknown>; lastModified: Date; hmac: string; expectedHmac?: string }): Promise<void> {
+    const sql = 'UPDATE videos SET meta = $2, "lastModified" = $3, hmac = $4 WHERE "videoId" = $1 AND deleted = 0';
+    const values = [videoId, JSON.stringify(metadata), lastModified, hmac];
+    if (expectedHmac === undefined) return this.write(sql, values);
+    const result = this.connection()
+      .prepare(sql + ' AND hmac = $5')
+      .run(bindings([...values, expectedHmac]));
+    if (!result.changes) throw new DatabaseConflictError();
   }
 
   public async changeVideosMimetypesByVideoId({ videoId, videoMimeType, thumbnailMimeType, lastModified, hmac }: { videoId: string; videoMimeType?: string; thumbnailMimeType?: string; lastModified: Date; hmac: string }): Promise<void> {

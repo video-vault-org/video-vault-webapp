@@ -68,17 +68,24 @@ const assess = function (tracks: Record<string, unknown>[]): MediaReport {
   };
 };
 
-const inspect = async function (file: File): Promise<MediaReport> {
+const inspectSource = async function (
+  length: number,
+  read: (size: number, offset: number) => Promise<Uint8Array<ArrayBuffer>>
+): Promise<MediaReport> {
   const analyzer = await mediaInfoFactory({ locateFile: () => wasmUrl });
   try {
-    const result = await analyzer.analyzeData(
-      file.size,
-      async (size, offset) => new Uint8Array(await file.slice(offset, offset + size).arrayBuffer())
-    );
+    const result = await analyzer.analyzeData(length, read);
     return assess((result.media?.track ?? []) as unknown as Record<string, unknown>[]);
   } finally {
     analyzer.close();
   }
 };
 
-export { MediaReport, assess, inspect };
+const inspect = async function (file: File): Promise<MediaReport> {
+  return inspectSource(
+    file.size,
+    async (size, offset) => new Uint8Array(await file.slice(offset, offset + size).arrayBuffer())
+  );
+};
+
+export { MediaReport, assess, inspect, inspectSource };

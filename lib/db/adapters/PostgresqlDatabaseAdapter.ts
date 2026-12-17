@@ -239,8 +239,11 @@ class PostgresqlDatabaseAdapter implements DatabaseAdapter {
     await this.query('UPDATE videos SET description = $2, "lastModified" = $3, hmac = $4 WHERE "videoId" = $1 AND deleted = false', [videoId, description, lastModified, hmac]);
   }
 
-  public async changeVideosMetadataByVideoId({ videoId, metadata, lastModified, hmac }: { videoId: string; metadata: Record<string, unknown>; lastModified: Date; hmac: string }): Promise<void> {
-    await this.query('UPDATE videos SET meta = $2, "lastModified" = $3, hmac = $4 WHERE "videoId" = $1 AND deleted = false', [videoId, JSON.stringify(metadata), lastModified, hmac]);
+  public async changeVideosMetadataByVideoId({ videoId, metadata, lastModified, hmac, expectedHmac }: { videoId: string; metadata: Record<string, unknown>; lastModified: Date; hmac: string; expectedHmac?: string }): Promise<void> {
+    const sql = 'UPDATE videos SET meta = $2, "lastModified" = $3, hmac = $4 WHERE "videoId" = $1 AND deleted = false';
+    const values = [videoId, JSON.stringify(metadata), lastModified, hmac];
+    if (expectedHmac === undefined) await this.query(sql, values);
+    else if (!(await this.query(sql + ' AND hmac = $5 RETURNING "videoId"', [...values, expectedHmac])).length) throw new DatabaseConflictError();
   }
 
   public async changeVideosMimetypesByVideoId({ videoId, videoMimeType, thumbnailMimeType, lastModified, hmac }: { videoId: string; videoMimeType?: string; thumbnailMimeType?: string; lastModified: Date; hmac: string }): Promise<void> {

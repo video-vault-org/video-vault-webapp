@@ -82,11 +82,11 @@ const localCipher = function (namespace: string, manifest: OfflineManifest) {
   };
 };
 
-const openMedia = async function (video: Video, keys: Keys, namespace?: string) {
+const openMedia = async function (video: Video, keys: Keys, namespace?: string, signal?: AbortSignal) {
   const cached = namespace ? await offlineManifest(namespace, video) : undefined;
-  const { size, read, renewTransfer } = cached && namespace ? localCipher(namespace, cached) : await remoteCipher(video);
+  const { size, read, renewTransfer } = cached && namespace ? localCipher(namespace, cached) : await remoteCipher(video, signal);
   const info = layout(size);
-  const fileKey = await unwrapFile(await read(0, WRAPPED - 1), keys);
+  const fileKey = await unwrapFile(await read(0, WRAPPED - 1, signal), keys);
   const streams = new Map<string, { controller: AbortController; pending?: { from: number; to: number; data: Promise<Uint8Array> } }>();
 
   const cancel = function (streamId: string) {
@@ -116,7 +116,7 @@ const openMedia = async function (video: Video, keys: Keys, namespace?: string) 
       }
       const pending = stream?.pending;
       if (stream) stream.pending = undefined;
-      const data = await (pending?.from === r.from && pending.to === r.to ? pending.data : read(r.from, r.to, stream?.controller.signal));
+      const data = await (pending?.from === r.from && pending.to === r.to ? pending.data : read(r.from, r.to, stream?.controller.signal ?? signal));
       stream?.controller.signal.throwIfAborted();
       // Fetch exactly one aligned block ahead while the current block is being decrypted/consumed.
       if (stream && to < end) {

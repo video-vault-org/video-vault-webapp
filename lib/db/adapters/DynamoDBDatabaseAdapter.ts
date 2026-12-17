@@ -399,8 +399,8 @@ class DynamoDBDatabaseAdapter implements DatabaseAdapter {
     await this.update('videos', { videoPartition, videoId }, { description, lastModified: timestamp(lastModified), hmac }, { field: 'deleted', value: false });
   }
 
-  public async changeVideosMetadataByVideoId({ videoId, metadata, lastModified, hmac }: { videoId: string; metadata: Record<string, unknown>; lastModified: Date; hmac: string }): Promise<void> {
-    await this.update('videos', { videoPartition, videoId }, { meta: metadata, lastModified: timestamp(lastModified), hmac }, { field: 'deleted', value: false });
+  public async changeVideosMetadataByVideoId({ videoId, metadata, lastModified, hmac, expectedHmac }: { videoId: string; metadata: Record<string, unknown>; lastModified: Date; hmac: string; expectedHmac?: string }): Promise<void> {
+    await this.update('videos', { videoPartition, videoId }, { meta: metadata, lastModified: timestamp(lastModified), hmac }, { field: 'deleted', value: false }, expectedHmac);
   }
 
   public async changeVideosMimetypesByVideoId({ videoId, videoMimeType, thumbnailMimeType, lastModified, hmac }: { videoId: string; videoMimeType?: string; thumbnailMimeType?: string; lastModified: Date; hmac: string }): Promise<void> {
@@ -660,7 +660,7 @@ class DynamoDBDatabaseAdapter implements DatabaseAdapter {
     }
   }
 
-  private async update(table: Table, Key: Key, changes: Item, guard?: { field: string; value: string | boolean }): Promise<void> {
+  private async update(table: Table, Key: Key, changes: Item, guard?: { field: string; value: string | boolean }, expectedHmac?: string): Promise<void> {
     const names: Record<string, string> = { '#key': Object.keys(Key)[0] };
     const values: Item = {};
     const assignments = Object.entries(changes).map(([field, value], index) => {
@@ -674,24 +674,32 @@ class DynamoDBDatabaseAdapter implements DatabaseAdapter {
       names['#guard'] = guard.field;
       values[':guard'] = guard.value;
     }
-    await this.whenMatching(() =>
-      this.documentClient().send(
-        new UpdateCommand({
-          TableName: this.table(table),
-          Key,
-          UpdateExpression: `SET ${assignments.join(', ')}`,
-          ConditionExpression: condition,
-          ExpressionAttributeNames: names,
-          ExpressionAttributeValues: values
-        })
-      )
+    if (expectedHmac !== undefined) {
+      condition += ' AND #hmac = :expected';
+      names['#hmac'] = 'hmac';
+      values[':expected'] = expectedHmac;
+    }
+    await this.whenMatching(
+      () =>
+        this.documentClient().send(
+          new UpdateCommand({
+            TableName: this.table(table),
+            Key,
+            UpdateExpression: `SET ${assignments.join(', ')}`,
+            ConditionExpression: condition,
+            ExpressionAttributeNames: names,
+            ExpressionAttributeValues: values
+          })
+        ),
+      expectedHmac !== undefined
     );
   }
 
-  private async whenMatching(write: () => Promise<unknown>): Promise<void> {
+  private async whenMatching(write: () => Promise<unknown>, rejectConflict = false): Promise<void> {
     try {
       await write();
     } catch (error) {
+      if (rejectConflict && isError(error, 'ConditionalCheckFailedException')) throw new DatabaseConflictError(undefined, { cause: error });
       if (!isError(error, 'ConditionalCheckFailedException')) {
         throw error;
       }

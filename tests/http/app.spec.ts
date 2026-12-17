@@ -913,6 +913,15 @@ describe('Fastify backend', () => {
     expect(await readdir(temporaryDirectory)).toEqual([]);
   });
 
+  test('estimates file size without reserving a transfer and rejects stale metadata writes', async () => {
+    const size = await request(app.server).head('/api/video/file/v1?sizeOnly=1').set(headers()).expect(200);
+    expect(Number(size.headers['content-length'])).toBeGreaterThan(0);
+    expect(size.headers['x-video-transfer']).toBeUndefined();
+    const update = { ...change, metadata: { __duration: 42 }, expectedHmac: video.hmac };
+    await request(app.server).patch('/api/video/change/metadata/v1').set(headers('editor')).send(update).expect(204);
+    await request(app.server).patch('/api/video/change/metadata/v1').set(headers('editor')).send(update).expect(409);
+  });
+
   test('deleting a video also deletes its comments and both stored files', async () => {
     await request(app.server).delete('/api/video/delete/v1').set(headers('editor')).send({ lastModified: instant }).expect(204);
     expect(await db.findOneCommentByCommentId({ commentId: 'c1' })).toBeNull();

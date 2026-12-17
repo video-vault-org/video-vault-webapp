@@ -165,9 +165,10 @@ interface DatabaseAdapter {
    * @param videoId The id of the video to be changed
    * @param metadata The new metadata
    * @param lastModified The new lastModified date
+   * @param expectedHmac If provided, reject stale writes atomically with DatabaseConflictError.
    * @param hmac The new hmac
    */
-  changeVideosMetadataByVideoId({ videoId, metadata, lastModified, hmac }: { videoId: string; metadata: Record<string, unknown>; lastModified: Date; hmac: string }): Promise<void>;
+  changeVideosMetadataByVideoId({ videoId, metadata, lastModified, hmac, expectedHmac }: { videoId: string; metadata: Record<string, unknown>; lastModified: Date; hmac: string; expectedHmac?: string }): Promise<void>;
 
   /**
    * Atomically updates the selected file MIME types, lastModified and hmac for an existing video.

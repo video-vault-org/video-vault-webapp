@@ -350,6 +350,13 @@ describe('SQLiteDatabaseAdapter', () => {
       expect(await db.findOneVideoByVideoId({ videoId: 'v3' })).toEqual(input);
     });
 
+    test('only supplements metadata while the authenticated video revision still matches', async () => {
+      const input = { videoId, metadata: { __duration: 42 }, expectedHmac: video.hmac, ...modified };
+      await db.changeVideosMetadataByVideoId(input);
+      await expect(db.changeVideosMetadataByVideoId({ ...input, metadata: {} })).rejects.toMatchObject({ name: 'DatabaseConflictError' });
+      expect(await db.findOneVideoByVideoId({ videoId })).toEqual({ ...video, meta: input.metadata, ...modified });
+    });
+
     test.each([
       { field: 'title', changes: { title: 'New title' }, change: (db: SQLiteDatabaseAdapter, videoId: string) => db.changeVideosTitleByVideoId({ videoId, title: 'New title', ...modified }) },
       { field: 'description', changes: { description: 'New encrypted description' }, change: (db: SQLiteDatabaseAdapter, videoId: string) => db.changeVideosDescriptionByVideoId({ videoId, description: 'New encrypted description', ...modified }) },

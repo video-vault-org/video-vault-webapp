@@ -640,3 +640,42 @@ test('two signed-in viewers can join a temporary room and seek in either directi
     await other.close();
   }
 });
+
+test('editors can estimate and complete existing videos without repeated writes', async ({ page }) => {
+  await login(page);
+  await page.getByRole('button', { name: 'Benutzermenü' }).click();
+  await page.getByRole('button', { name: 'Speicher und Integrität' }).click();
+  const start = page.getByRole('button', { name: 'Ergänzung starten' });
+  await expect(start).toBeDisabled();
+  await page.getByLabel('Fehlende Dateifingerabdrücke ergänzen').check();
+  await page.getByLabel('Fehlende Videolängen ergänzen').check();
+  const updates: string[] = [];
+  const prompts: string[] = [];
+
+  page.on('request', request => {
+    if (request.method() === 'PATCH' && request.url().includes('/change/metadata/')) updates.push(request.url());
+  });
+
+  page.on('dialog', async dialog => {
+    prompts.push(dialog.message());
+    if (prompts.length === 1) await dialog.dismiss();
+    else await dialog.accept();
+  });
+
+  await start.click();
+  await expect.poll(() => prompts.length).toBe(1);
+  expect(prompts[0]).toMatch(/Video-Downloads.*[KM]B/i);
+  expect(updates).toHaveLength(0);
+  await start.click();
+  await expect(page.getByText('Abgeschlossen. Untersucht: 3. Aktualisiert: 3.')).toBeVisible({timeout:30000});
+  expect(updates).toHaveLength(3);
+  const items = await (await page.request.get('/api/video/0')).json();
+  for (const video of items.filter((v: {deleted:boolean})=>!v.deleted)) {
+    expect(video.meta.__duration).toBeCloseTo(5, 0);
+    expect(video.meta.__fingerprint).toMatch(/^[a-zA-Z0-9+/]{43}=$/);
+    expect(video.meta.people.length).toBeGreaterThan(0);
+  }
+  await start.click();
+  await expect(page.getByText('Keine passenden Videos.')).toBeVisible();
+  expect(updates).toHaveLength(3);
+});

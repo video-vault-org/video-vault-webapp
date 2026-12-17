@@ -187,8 +187,9 @@ class InMemoryDatabaseAdapter implements DatabaseAdapter {
     video.hmac = hmac;
   }
 
-  public async changeVideosMetadataByVideoId({ videoId, metadata, lastModified, hmac }: { videoId: string; metadata: Record<string, unknown>; lastModified: Date; hmac: string }): Promise<void> {
+  public async changeVideosMetadataByVideoId({ videoId, metadata, lastModified, hmac, expectedHmac }: { videoId: string; metadata: Record<string, unknown>; lastModified: Date; hmac: string; expectedHmac?: string }): Promise<void> {
     const video = this.videos.find((video) => video.videoId === videoId);
+    if (expectedHmac !== undefined && (!video || video.deleted || video.hmac !== expectedHmac)) throw new DatabaseConflictError();
     if (!video || video.deleted) {
       return;
     }

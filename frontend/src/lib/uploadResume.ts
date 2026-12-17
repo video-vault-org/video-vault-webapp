@@ -1,3 +1,4 @@
+import { fileFingerprint, blockSize } from './fileFingerprint';
 import { ApiError, request } from './api';
 import { get, put, removePrefix } from './cache';
 import { base64, unbase64, canonical, utf8 } from './crypto';
@@ -25,24 +26,17 @@ interface UploadSession extends ResumeData {
 
 /** Authenticate an ordered list of bounded SHA-256 blocks, never exposing the raw file digest. */
 const fingerprint = async function (file: Blob, keys: Keys, signal: AbortSignal) {
-  const block = 4 * 1024 ** 2;
-  const hashes = [];
-  for (let offset = 0; offset < file.size; offset += block) {
+  const digest = fileFingerprint(keys);
+  for (let offset = 0; offset < file.size; offset += blockSize) {
     signal.throwIfAborted();
     try {
-      hashes.push(
-        base64(
-          new Uint8Array(await crypto.subtle.digest('SHA-256', await file.slice(offset, offset + block).arrayBuffer()))
-        )
-      );
+      await digest.add(new Uint8Array(await file.slice(offset, offset + blockSize).arrayBuffer()));
     } catch (reason) {
       throw new UploadError('file-read', reason);
     }
   }
   signal.throwIfAborted();
-  return base64(
-    new Uint8Array(await crypto.subtle.sign('HMAC', keys.auth, utf8(canonical(['file-v1', file.size, hashes]))))
-  );
+  return digest.finish();
 };
 
 const validCheckpoint = async function (checkpoint: string, saved: Checkpoint, keys: Keys) {
