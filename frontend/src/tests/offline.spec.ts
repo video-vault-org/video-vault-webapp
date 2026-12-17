@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { beforeEach, expect, test, vi } from 'vitest';
 import { request } from '../lib/api';
-import { createKeys, encrypt, encryptText, sign, STRIDE, WRAPPED } from '../lib/crypto';
+import { CHUNK, OVERHEAD, createKeys, encrypt, encryptText, sign, STRIDE, WRAPPED } from '../lib/crypto';
 import {
   get,
   saveThumbnail,
@@ -229,7 +229,14 @@ test('reports the failing duration range and HTTP status without logging private
   });
   const failed = vi.fn(),
     saved = vi.fn();
-  await checkArchive(keys, controller.signal, vi.fn(), failed, { plan, current: vi.fn(), saved });
+  vi.doMock('../lib/compatibility', () => ({
+    inspectSource: (size: number, read: (length: number, offset: number) => Promise<Uint8Array>) => read(size, 0)
+  }));
+  try {
+    await checkArchive(keys, controller.signal, vi.fn(), failed, { plan, current: vi.fn(), saved });
+  } finally {
+    vi.doUnmock('../lib/compatibility');
+  }
   expect(failed).toHaveBeenCalledWith(video.videoId, 'duration');
   expect(saved).not.toHaveBeenCalled();
   expect(log).toHaveBeenCalledExactlyOnceWith('Video duration analysis failed', {
@@ -267,3 +274,128 @@ test('distinguishes a missing duration from cancellation without logging a cance
     vi.doUnmock('../lib/compatibility');
   }
 });
+
+test.each([true, false])('budgets unique ciphertext chunks and requests consent for the exact remainder (approve=%s)', async (approve) => {
+  const limit = 32 * 1024 ** 2;
+  const length = limit + 2 * CHUNK + 7;
+  const input = new Uint8Array(length);
+  input[CHUNK] = 45;
+  input[length - 1] = 98;
+  cipher = new Uint8Array(await (await encrypt(new Blob([input]), 'video', 'v1.video', keys)).arrayBuffer());
+  const signal = controller.signal;
+  const plan = await planArchive({ full: false, duration: true, fingerprint: false }, signal, vi.fn());
+  expect(plan.extra).toBe(limit);
+  const handler = vi.mocked(request).getMockImplementation()!;
+  const ranges: number[][] = [];
+  let duration: number | undefined;
+  vi.mocked(request).mockImplementation(async (path, init) => {
+    if (init?.method === 'PATCH') {
+      duration = JSON.parse(String(init.body)).metadata.__duration;
+      return new Response(null, { status: 204 });
+    }
+    const header = new Headers(init?.headers).get('Range');
+    if (header) ranges.push(range(header, cipher.length));
+    return handler(path, init);
+  });
+  const used = () => ranges.reduce((sum, [from, to]) => sum + to - from + 1, 0);
+  const approveDownload = vi.fn(() => approve);
+  if (!approve) plan.videos.push({ ...video, hmac: 'invalid' });
+  const failed = vi.fn();
+  const saved = vi.fn();
+  const last = Math.floor((limit - WRAPPED) / STRIDE);
+  let overlap: number | undefined, tail: number | undefined;
+  const inspectSource = async function (size: number, read: (length: number, offset: number) => Promise<Uint8Array>) {
+    await read(CHUNK + 1, 0);
+    overlap = (await read(CHUNK + 1, CHUNK))[0];
+    await read(CHUNK, CHUNK);
+    for (let i = 3; i < last; i += 8) await read(Math.min(8, last - i) * CHUNK, i * CHUNK);
+    tail = (await read(1, size - 1))[0];
+    await read(CHUNK, size - CHUNK);
+    await read(CHUNK, size - CHUNK);
+    return { duration: 93.25 };
+  };
+
+  vi.doMock('../lib/compatibility', () => ({ inspectSource }));
+  try {
+    await checkArchive(keys, signal, vi.fn(), failed, { plan, current: vi.fn(), saved, approveDownload });
+  } finally {
+    vi.doUnmock('../lib/compatibility');
+  }
+  expect(overlap).toBe(45);
+  expect(ranges.slice(0, 3)).toEqual([[0, WRAPPED - 1], [WRAPPED, WRAPPED + 2 * STRIDE - 1], [WRAPPED + 2 * STRIDE, WRAPPED + 3 * STRIDE - 1]]);
+  expect(tail).toBe(98);
+  const before = WRAPPED + last * STRIDE + (length % CHUNK) + OVERHEAD;
+  expect(approveDownload).toHaveBeenCalledExactlyOnceWith(video.videoId, cipher.length - before);
+  expect(used()).toBe(approve ? cipher.length : before);
+  if (approve) {
+    expect(duration).toBe(93.25);
+    expect(saved).toHaveBeenCalledOnce();
+    expect(failed).not.toHaveBeenCalled();
+  } else {
+    expect(saved).not.toHaveBeenCalled();
+    expect(failed.mock.calls).toEqual([
+      [video.videoId, 'skipped'],
+      [video.videoId, 'metadata']
+    ]);
+  }
+}, 30000);
+
+test('reuses the verified video for duration analysis without downloading a second copy', async () => {
+  const { signal } = controller;
+  const plan = await planArchive({ full: true, duration: true, fingerprint: false }, signal, vi.fn());
+  expect(plan.extra).toBe(0);
+  const handler = vi.mocked(request).getMockImplementation()!;
+  vi.mocked(request).mockImplementation(async (path, init) =>
+    init?.method === 'PATCH' ? new Response(null, { status: 204 }) : handler(path, init)
+  );
+  const inspectSource = async function (size: number, read: (length: number, offset: number) => Promise<Uint8Array>) {
+    return { duration: (await read(1, size - 1))[0] };
+  };
+
+  const failed = vi.fn();
+  const saved = vi.fn();
+  vi.doMock('../lib/compatibility', () => ({ inspectSource }));
+  try {
+    await checkArchive(keys, signal, vi.fn(), failed, { plan, current: vi.fn(), saved });
+  } finally {
+    vi.doUnmock('../lib/compatibility');
+  }
+  expect(failed).not.toHaveBeenCalled();
+  expect(saved).toHaveBeenCalledOnce();
+  const ranges = vi.mocked(request).mock.calls.filter(([, init]) => new Headers(init?.headers).has('Range'));
+  expect(ranges).toHaveLength(3); // Wrapped key and two transport packets.
+});
+
+test('reads the reported 29,913,707-byte video ranges beyond the old budget without asking for more data', async () => {
+  const input = new Uint8Array(29913707);
+  input[7221027] = 17;
+  input[7483170] = 33;
+  cipher = new Uint8Array(await (await encrypt(new Blob([input]), 'video', 'v1.video', keys)).arrayBuffer());
+  const { signal } = controller;
+  const plan = await planArchive({ full: false, duration: true, fingerprint: false }, signal, vi.fn());
+  expect(plan.extra).toBe(cipher.length);
+  const handler = vi.mocked(request).getMockImplementation()!;
+  vi.mocked(request).mockImplementation(async (path, init) =>
+    init?.method === 'PATCH' ? new Response(null, { status: 204 }) : handler(path, init)
+  );
+  let sample: Uint8Array | undefined;
+  const inspectSource = async function (size: number, read: (length: number, offset: number) => Promise<Uint8Array>) {
+    const packet = 256 * 1024;
+    for (let offset = 0; offset < size; offset += packet) await read(packet, offset);
+    sample = await read(packet, 7221027);
+    return { duration: 123 };
+  };
+
+  const failed = vi.fn(), saved = vi.fn(), approveDownload = vi.fn();
+  vi.doMock('../lib/compatibility', () => ({ inspectSource }));
+  try {
+    await checkArchive(keys, signal, vi.fn(), failed, { plan, current: vi.fn(), saved, approveDownload });
+  } finally {
+    vi.doUnmock('../lib/compatibility');
+  }
+  expect(sample?.[0]).toBe(17);
+  expect(sample?.at(-1)).toBe(33);
+  expect(approveDownload).not.toHaveBeenCalled();
+  expect(failed).not.toHaveBeenCalled();
+  expect(saved).toHaveBeenCalledOnce();
+}, 30000);

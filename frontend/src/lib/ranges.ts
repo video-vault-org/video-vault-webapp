@@ -35,7 +35,7 @@ const remoteCipher = async function (video: Video, signal?: AbortSignal) {
       throw new DownloadError('request', 'network', error);
     }
     if (response.status !== 206 || response.headers.get('Content-Range') !== `bytes ${from}-${to}/${size}`) throw new DownloadError('response', 'range');
-    let data: Uint8Array;
+    let data: ReturnType<typeof bytes>;
     try {
       data = bytes(await response.arrayBuffer());
     } catch (error) {

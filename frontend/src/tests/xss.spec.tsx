@@ -10,7 +10,8 @@ import type { Keys, User } from '../lib/types';
 
 vi.mock('../lib/api', () => ({ json: vi.fn() }));
 
-vi.mock('../lib/crypto', () => ({
+vi.mock('../lib/crypto', async (original) => ({
+  ...(await original<typeof import('../lib/crypto')>()),
   decryptText: vi.fn(),
   verify: vi.fn(),
   encryptText: vi.fn(),

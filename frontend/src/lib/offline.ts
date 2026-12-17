@@ -1,6 +1,7 @@
 import { request } from './api';
 import { writeOffline, type OfflineManifest } from './cache';
 import {
+  CHUNK,
   encryptedFileSize,
   sign,
   decrypt,
@@ -14,11 +15,11 @@ import {
 } from './crypto';
 import { DownloadError, mediaErrorDetails } from './downloadErrors';
 import { fileFingerprint } from './fileFingerprint';
-import { cipherRange, openMedia, remoteCipher } from './ranges';
+import { cipherRange, remoteCipher } from './ranges';
 import { TRANSFER_CHUNKS } from './transferSizing';
 import type { CommentDto, Keys, Video } from './types';
 
-type Part = 'metadata' | 'thumbnail' | 'comments' | 'video' | 'duration' | 'save' | 'conflict';
+type Part = 'metadata' | 'thumbnail' | 'comments' | 'video' | 'duration' | 'skipped' | 'save' | 'conflict';
 
 interface Selection {
   full: boolean;
@@ -37,6 +38,7 @@ interface Options {
   plan: Plan;
   current: (videoId: string, fraction: number) => void;
   saved: () => void;
+  approveDownload?: (videoId: string, additionalBytes: number) => boolean;
 }
 
 interface SaveOptions {
@@ -51,10 +53,10 @@ const checkVideoFile = async function (
   signal: AbortSignal,
   progress: (fraction: number) => void,
   save?: SaveOptions,
-  consume?: (data: Uint8Array) => Promise<void>
+  consume?: (data: Uint8Array, length: number) => Promise<void>
 ) {
   const { size, read } = await remoteCipher(video, signal);
-  const { count } = layout(size);
+  const { count, length } = layout(size);
   if (save) {
     const estimate = await navigator.storage?.estimate?.().catch(() => undefined);
     signal.throwIfAborted();
@@ -91,7 +93,7 @@ const checkVideoFile = async function (
           i,
           count
         );
-        if (consume) await consume(plain);
+        if (consume) await consume(plain, length);
       }
       if (save) await writeOffline(save.namespace, manifest, { index: first / TRANSFER_CHUNKS, bytes });
       progress(last / count);
@@ -105,7 +107,9 @@ const checkVideoFile = async function (
   return manifest;
 };
 
-const probeLimit = 8 * 1024 ** 2;
+const probeLimit = 32 * 1024 ** 2;
+// Retain whole chunks from an integrity or fingerprint pass, including the final short chunk.
+const prefixLimit = Math.ceil(probeLimit / CHUNK) * CHUNK;
 const needsDuration = (video: Video) => !video.meta.__duration;
 const needsFingerprint = (video: Video) => !video.meta.__fingerprint;
 
@@ -136,11 +140,13 @@ const planArchive = async function (
           signal
         });
         const size = Number(response.headers.get('Content-Length'));
-        layout(size);
+        const { length } = layout(size);
         const entire = selection.full || (selection.fingerprint && needsFingerprint(video));
         if (entire) plan.bytes += size;
-        if (selection.duration && needsDuration(video) && (!entire || size > probeLimit))
-          plan.extra += Math.min(size, probeLimit);
+        if (selection.duration && needsDuration(video) && (!entire || length > prefixLimit)) {
+          const reusable = entire ? (prefixLimit / CHUNK) * STRIDE : 0;
+          plan.extra += Math.min(size - reusable, probeLimit);
+        }
       } catch {
         signal.throwIfAborted();
         plan.unknown++;
@@ -153,52 +159,110 @@ const planArchive = async function (
   return plan;
 };
 
-/** Keep only the opening bytes from a full pass. Other MediaInfo seeks use authenticated, bounded ranges. */
+/** Cache only ciphertext outside the verified prefix. Each entry covers whole authenticated chunks. */
 const durationOf = async function (
   video: Video,
   keys: Keys,
   signal: AbortSignal,
   prefix: Uint8Array,
   length: number | undefined,
-  videoNumber: number
+  videoNumber: number,
+  approveDownload: Options['approveDownload'],
+  progress: (fraction: number) => void
 ) {
-  let source: Awaited<ReturnType<typeof openMedia>> | undefined;
+  let source: Awaited<ReturnType<typeof remoteCipher>> | undefined;
+  let key: CryptoKey | undefined;
+  let fileBytes = length;
   let remaining = probeLimit - WRAPPED;
   let stage = 'open-media';
   let requestedRange: { from: number; to: number } | undefined;
   try {
-    const size = length ?? (source = await openMedia(video, keys, undefined, signal)).size;
-    if (!prefix.length && encryptedFileSize(size) <= probeLimit && source) {
-      stage = 'read-video';
-      requestedRange = { from: 0, to: size - 1 };
-      prefix = await source.read(0, size - 1);
+    if (fileBytes === undefined) {
+      source = await remoteCipher(video, signal);
+      fileBytes = layout(source.size).length;
     }
+    const size = fileBytes;
+    const encryptedSize = encryptedFileSize(size);
+    const { count } = layout(encryptedSize);
+    const firstMissing = Math.ceil(prefix.length / CHUNK);
+    const blocks = new Map<number, { first: number; blob: Blob }>();
+    let missingBytes = Math.max(0, encryptedSize - WRAPPED - firstMissing * STRIDE);
+
+    // Skip cached islands on seeks and bound every backend request to one transfer packet.
+    const fetchMissing = async function (first: number, last: number, approved = false): Promise<void> {
+      const initial = missingBytes;
+      for (let i = Math.max(firstMissing, first); i <= last; ) {
+        signal.throwIfAborted();
+        if (blocks.has(i)) {
+          i++;
+          continue;
+        }
+        let next = i + 1;
+        while (next <= last && next - i < TRANSFER_CHUNKS && !blocks.has(next)) next++;
+        const from = WRAPPED + i * STRIDE;
+        const end = Math.min(encryptedSize, WRAPPED + next * STRIDE);
+        if (!approved && end - from > remaining) {
+          if (!approveDownload?.(video.videoId, missingBytes)) {
+            stage = 'declined';
+            throw new Error('Download declined');
+          }
+          signal.throwIfAborted();
+          return fetchMissing(firstMissing, count - 1, true);
+        }
+        stage = 'open-media';
+        source ??= await remoteCipher(video, signal);
+        stage = 'size-mismatch';
+        if (source.size !== encryptedSize) throw new Error('size');
+        stage = 'read-video';
+        key ??= await unwrapFile(await source.read(0, WRAPPED - 1, signal), keys);
+        const data = await source.read(from, end - 1, signal);
+        const block = { first: i, blob: new Blob([data]) };
+        while (i < next) blocks.set(i++, block);
+        missingBytes -= data.length;
+        remaining -= data.length;
+        if (approved) progress(1 - missingBytes / initial);
+      }
+    };
+
+    const read = async function (bytesNeeded: number, offset: number) {
+      signal.throwIfAborted();
+      const end = Math.min(offset + bytesNeeded, size);
+      if (end <= prefix.length) return prefix.slice(offset, end);
+      requestedRange = { from: offset, to: end - 1 };
+      stage = 'calculate-range';
+      const { first, last } = cipherRange(offset, end - 1, encryptedSize);
+      await fetchMissing(first, last);
+      const result = new Uint8Array(end - offset);
+      if (offset < prefix.length) result.set(prefix.subarray(offset, end));
+      stage = 'read-video';
+      for (let i = Math.max(first, firstMissing); i <= last; i++) {
+        signal.throwIfAborted();
+        const block = blocks.get(i)!;
+        const start = (i - block.first) * STRIDE;
+        const bytes = new Uint8Array(await block.blob.slice(start, start + STRIDE).arrayBuffer());
+        let plain: Uint8Array;
+        try {
+          plain = await decryptChunk(bytes, key!, 'video', video.videoId + '.video', i, count);
+        } catch (error) {
+          throw new DownloadError('decryption', 'decryption', error);
+        }
+        const pos = i * CHUNK;
+        result.set(plain.subarray(Math.max(0, offset - pos), end - pos), Math.max(0, pos - offset));
+      }
+      stage = 'analyze';
+      return result;
+    };
+
     stage = 'load-mediainfo';
     const { inspectSource } = await import('./compatibility');
     stage = 'analyze';
-    const report = await inspectSource(size, async (count, offset) => {
-      signal.throwIfAborted();
-      const end = Math.min(offset + count, size);
-      if (end <= prefix.length) return prefix.slice(offset, end);
-      requestedRange = { from: offset, to: end - 1 };
-      stage = 'open-media';
-      source ??= await openMedia(video, keys, undefined, signal);
-      stage = 'size-mismatch';
-      if (source.size !== size) throw new Error('size');
-      stage = 'calculate-range';
-      const r = cipherRange(offset, end - 1, encryptedFileSize(size));
-      remaining -= r.to - r.from + 1;
-      stage = 'probe-limit';
-      if (remaining < 0) throw new Error('probe limit');
-      stage = 'read-video';
-      const data = await source.read(offset, end - 1);
-      stage = 'analyze';
-      return data;
-    });
+    const report = await inspectSource(size, read);
+    signal.throwIfAborted();
     stage = 'invalid-duration';
     if (!report.duration || !Number.isFinite(report.duration) || report.duration <= 0) throw new Error('duration');
     return report.duration;
   } catch (error) {
+    if (stage === 'declined' && !signal.aborted) return undefined;
     if (!signal.aborted) {
       const details = mediaErrorDetails(error);
       console.error('Video duration analysis failed', {
@@ -206,15 +270,12 @@ const durationOf = async function (
         stage,
         ...details,
         ...(error instanceof DownloadError ? { phase: error.phase, reason: details.httpStatus ? 'http' : error.reason } : {}),
-        fileBytes: length ?? source?.size,
+        fileBytes,
         prefixBytes: prefix.length,
-        ...(stage === 'read-video' || stage === 'calculate-range' || stage === 'probe-limit' ? { requestedRange } : {}),
-        ...(stage === 'probe-limit' ? { probeLimitBytes: probeLimit, excessBytes: -remaining } : {})
+        ...(stage === 'read-video' || stage === 'calculate-range' ? { requestedRange } : {})
       });
     }
     throw error;
-  } finally {
-    source?.dispose();
   }
 };
 
@@ -283,9 +344,9 @@ const checkArchive = async function (
       if (!plan || plan.full || fingerprint) {
         part = 'video';
         let used = 0;
-        if (duration) prefix = new Uint8Array(probeLimit);
-        const file = await checkVideoFile(video, keys, signal, report, undefined, async (data) => {
+        const file = await checkVideoFile(video, keys, signal, report, undefined, async (data, size) => {
           if (fingerprint) await fingerprint.add(data);
+          if (duration && !prefix.length) prefix = new Uint8Array(Math.min(size, prefixLimit));
           if (used < prefix.length) {
             const slice = data.subarray(0, prefix.length - used);
             prefix.set(slice, used);
@@ -299,7 +360,9 @@ const checkArchive = async function (
       }
       if (duration) {
         try {
-          meta.__duration = await durationOf(video, keys, signal, prefix, length, index + 1);
+          const seconds = await durationOf(video, keys, signal, prefix, length, index + 1, options?.approveDownload, report);
+          if (seconds !== undefined) meta.__duration = seconds;
+          else failed(video.videoId, 'skipped');
         } catch {
           signal.throwIfAborted();
           failed(video.videoId, 'duration');

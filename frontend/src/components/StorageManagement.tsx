@@ -82,6 +82,12 @@ const StorageManagement = function ({ editor, synchronize, videos, keys, namespa
         plan.extra
           ? t('Zusätzliche Laufzeitanalyse bis zu ', 'Additional duration analysis up to ') + format(plan.extra)
           : '',
+        plan.extra && plan.duration
+          ? t(
+              'Reichen 32 MiB pro Video nicht aus, fragen wir vor dem vollständigen Download nach.',
+              'If 32 MiB per video is insufficient, we will ask before downloading the rest.'
+            )
+          : '',
         plan.unknown ? t('Unbekannte Dateigrößen (zusätzlich): ', 'Unknown file sizes (extra): ') + plan.unknown : '',
         full
           ? t(
@@ -104,6 +110,7 @@ const StorageManagement = function ({ editor, synchronize, videos, keys, namespa
         thumbnail: t('Vorschaubild', 'Thumbnail'),
         video: 'Video',
         duration: t('Laufzeit nicht ermittelbar', 'Duration unavailable'),
+        skipped: t('Laufzeitanalyse übersprungen', 'Duration analysis skipped'),
         save: t('Speichern fehlgeschlagen', 'Save failed'),
         conflict: t('Zwischenzeitlich geändert', 'Changed during analysis')
       };
@@ -116,6 +123,13 @@ const StorageManagement = function ({ editor, synchronize, videos, keys, namespa
         },
         {
           plan,
+          approveDownload: (id, bytes) =>
+            confirm(
+              t(
+                `Die Laufzeit von „${title(id)}“ konnte mit 32 MiB nicht ermittelt werden. Den Rest des Videos zur Analyse herunterladen? Zusätzliches Datenvolumen: ${format(bytes)}. Bei Abbruch wird diese Laufzeit übersprungen.`,
+                `32 MiB was not enough to determine the duration of “${title(id)}”. Download the rest for analysis? Additional data: ${format(bytes)}. Cancel to skip this duration.`
+              )
+            ),
           current: (id, fraction) => setCurrent({ id, fraction }),
           saved: () => {
             updated++;
@@ -249,7 +263,7 @@ const StorageManagement = function ({ editor, synchronize, videos, keys, namespa
       {issues.length > 0 && (
         <>
           <p role="alert">
-            {t('Prüfung fehlgeschlagen oder Daten nicht erreichbar', 'Verification failed or data unavailable')} (
+            {t('Fehlgeschlagene oder übersprungene Schritte', 'Failed or skipped steps')} (
             {issues.length})
           </p>
           <ul>
