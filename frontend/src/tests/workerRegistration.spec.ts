@@ -1,49 +1,75 @@
-import { expect, test, vi } from 'vitest';
-import { registerWorker } from '../lib/workerRegistration';
+import { afterEach, expect, test, vi } from 'vitest';
+import { holdVideoView } from '../lib/mediaActivity';
+import { registerWorker, updateDeferred } from '../lib/workerRegistration';
 
-test('reports waiting updates without forcing their activation', async () => {
-  const skipWaiting = vi.fn();
-  const event = vi.fn();
-  const registration = { active: {}, waiting: { postMessage: skipWaiting }, addEventListener: vi.fn() };
-  vi.stubGlobal('navigator', { serviceWorker: { register: vi.fn().mockResolvedValue(registration) } });
-  window.addEventListener('vault:worker-update', event);
-  try {
-    expect(await registerWorker()).toBe(registration);
-    expect(navigator.serviceWorker.register).toHaveBeenCalledWith('/sw.js', { updateViaCache: 'none' });
-    expect(event).toHaveBeenCalledOnce();
-    expect(skipWaiting).not.toHaveBeenCalled();
-  } finally {
-    window.removeEventListener('vault:worker-update', event);
-  }
+const setup = function () {
+  vi.useFakeTimers();
+  const waiting = { postMessage: vi.fn() };
+  const registration = Object.assign(new EventTarget(), {
+    active: {} as object | null,
+    waiting: waiting as object | null,
+    installing: new EventTarget()
+  });
+  const serviceWorker = Object.assign(new EventTarget(), { register: vi.fn().mockResolvedValue(registration) });
+  vi.stubGlobal('navigator', { serviceWorker });
+  return { registration, serviceWorker, waiting };
+};
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
-test('detects updates that finish installing after registration', async () => {
-  const callbacks = new Map<string, () => void>();
-  const registration = { active: {}, waiting: null as unknown, installing: { addEventListener: vi.fn((type, listener) => callbacks.set(type, listener)) }, addEventListener: vi.fn((type, listener) => callbacks.set(type, listener)) };
-  vi.stubGlobal('navigator', { serviceWorker: { register: vi.fn().mockResolvedValue(registration) } });
-  const event = vi.fn();
-  window.addEventListener('vault:worker-update', event);
-  try {
-    await registerWorker();
-    expect(event).not.toHaveBeenCalled();
-    callbacks.get('updatefound')!();
-    registration.waiting = {};
-    callbacks.get('statechange')!();
-    expect(event).toHaveBeenCalledOnce();
-  } finally {
-    window.removeEventListener('vault:worker-update', event);
-  }
+test('requests activation silently and only displays a notice while media activity blocks the waiting worker', async () => {
+  const { registration, serviceWorker, waiting } = setup();
+  expect(await registerWorker()).toBe(registration);
+  expect(serviceWorker.register).toHaveBeenCalledWith('/sw.js', { updateViaCache: 'none' });
+  expect(waiting.postMessage).toHaveBeenCalledWith({ type: 'vault:try-update' });
+  expect(updateDeferred()).toBe(false);
+  const event = Object.assign(new Event('message'), { data: { type: 'vault:update-deferred' }, source: waiting });
+  serviceWorker.dispatchEvent(event);
+  expect(updateDeferred()).toBe(true);
+  await vi.advanceTimersByTimeAsync(2500);
+  expect(waiting.postMessage).toHaveBeenCalledTimes(2);
+  registration.waiting = null;
+  serviceWorker.dispatchEvent(new Event('controllerchange'));
+  serviceWorker.dispatchEvent(event);
+  expect(updateDeferred()).toBe(false);
+  expect(vi.getTimerCount()).toBe(0);
 });
 
-test('does not announce an update for the first installation', async () => {
-  const registration = { active: null, waiting: {}, addEventListener: vi.fn() };
-  vi.stubGlobal('navigator', { serviceWorker: { register: vi.fn().mockResolvedValue(registration) } });
-  const event = vi.fn();
-  window.addEventListener('vault:worker-update', event);
-  try {
-    await registerWorker();
-    expect(event).not.toHaveBeenCalled();
-  } finally {
-    window.removeEventListener('vault:worker-update', event);
+test.each([true, false])('tracks installation even if it started before registration resolved (%s)', async (started) => {
+  const { registration, waiting } = setup();
+  registration.waiting = null;
+  await registerWorker();
+  expect(waiting.postMessage).not.toHaveBeenCalled();
+  if (!started) {
+    registration.installing = new EventTarget();
+    registration.dispatchEvent(new Event('updatefound'));
   }
+  registration.waiting = waiting;
+  registration.installing.dispatchEvent(new Event('statechange'));
+  expect(waiting.postMessage).toHaveBeenCalledOnce();
+});
+
+test('does not request activation for the first installation', async () => {
+  const { registration, waiting } = setup();
+  registration.active = null;
+  await registerWorker();
+  expect(waiting.postMessage).not.toHaveBeenCalled();
+});
+
+test('reports open views without Web Locks until the last view is closed', async () => {
+  const { serviceWorker, registration } = setup();
+  registration.waiting = null;
+  await registerWorker();
+  const postMessage = vi.fn();
+  const query = Object.assign(new Event('message'), { data: { type: 'vault:video-view' }, ports: [{ postMessage }] });
+  const first = holdVideoView();
+  const second = holdVideoView();
+  first();
+  serviceWorker.dispatchEvent(query);
+  expect(postMessage).toHaveBeenLastCalledWith(true);
+  second();
+  serviceWorker.dispatchEvent(query);
+  expect(postMessage).toHaveBeenLastCalledWith(false);
 });

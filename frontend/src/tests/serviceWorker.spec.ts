@@ -223,3 +223,73 @@ test('heartbeat leases overlap the fetch lease without keeping one event pending
     vi.useRealTimers();
   }
 });
+
+test('defers for a starting download or a stream in another tab, then activates when both are clear', async () => {
+  const { response } = await mediaResponse('GET', 100, true);
+  const source = { postMessage: vi.fn() };
+  const handle = handlers.get('message') as unknown as (event: {
+    data: { type: string }; source?: typeof source; ports?: MessagePort[]; waitUntil: (promise: Promise<unknown>) => void;
+  }) => void;
+  const active = { postMessage: vi.fn((data, ports) => handle({ data, ports, waitUntil: () => {} })) };
+  let locked = true;
+  Object.assign(self, {
+    registration: { active },
+    navigator: { locks: { request: vi.fn((_name, _options, callback) => callback(locked ? null : {})) } }
+  });
+  const attempt = async function () {
+    let result: Promise<unknown> | undefined;
+    handle({ data: { type: 'vault:try-update' }, source, waitUntil: (promise) => { result = promise; } });
+    await result;
+  };
+
+  await attempt();
+  expect(active.postMessage).not.toHaveBeenCalled();
+  locked = false;
+  await attempt();
+  expect(source.postMessage).toHaveBeenCalledTimes(2);
+  expect(source.postMessage).toHaveBeenCalledWith({ type: 'vault:update-deferred' });
+  expect(skipWaiting).not.toHaveBeenCalled();
+  await response.body!.cancel();
+  await attempt();
+  expect(skipWaiting).toHaveBeenCalledOnce();
+});
+
+test('a missing heartbeat never authorizes a takeover', async () => {
+  vi.useFakeTimers();
+  try {
+    Object.assign(self, { registration: { active: { postMessage: vi.fn() } }, navigator: {} });
+    const install = dispatch('install');
+    await vi.advanceTimersByTimeAsync(2500);
+    await install;
+    expect(skipWaiting).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('without Web Locks, checks every app tab for open video views before activation', async () => {
+  let openView = true;
+  const reply = (value: unknown) => vi.fn((_message, ports) => ports[0].postMessage(value));
+  const idle = { url: 'https://vault.test/', postMessage: reply(false) };
+  const other = { url: 'https://vault.test/index.html#video', postMessage: reply(true) };
+  Object.assign(self, {
+    registration: { active: { postMessage: reply({ downloads: [] }) } },
+    navigator: {},
+    clients: { matchAll: async () => [idle, { ...other, postMessage: openView ? other.postMessage : reply(false) }] }
+  });
+  await dispatch('install');
+  expect(idle.postMessage).toHaveBeenCalledWith({ type: 'vault:video-view' }, expect.any(Array));
+  expect(other.postMessage).toHaveBeenCalledOnce();
+  expect(skipWaiting).not.toHaveBeenCalled();
+  openView = false;
+  let completion: Promise<unknown> | undefined;
+  const retry = handlers.get('message') as unknown as (event: { data: { type: string }; waitUntil: (promise: Promise<unknown>) => void }) => void;
+  retry({
+    data: { type: 'vault:try-update' },
+    waitUntil: (promise) => {
+      completion = promise;
+    }
+  });
+  await completion;
+  expect(skipWaiting).toHaveBeenCalledOnce();
+});

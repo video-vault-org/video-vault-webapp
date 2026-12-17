@@ -1,4 +1,5 @@
 /// <reference lib="webworker" />
+import { mediaLock } from './lib/mediaActivity';
 import { range } from './lib/byteRange';
 import { mediaHeaders } from './lib/mediaSecurity';
 import { transferEnd } from './lib/transferSizing';
@@ -13,13 +14,62 @@ const activeDownloads = new Map<string, ActiveDownload>();
 const sw = self as unknown as ServiceWorkerGlobalScope,
   cacheName = `vault-shell-${__BUILD_ID__}-__VIDEOVAULT_IMAGES_VERSION__`;
 
+// The old worker owns all native downloads, including those started in another tab or an older app version.
+const queryActivity = function (target: ServiceWorker | WindowClient, type: 'vault:heartbeat' | 'vault:video-view'): Promise<boolean> {
+  return new Promise((resolve, reject) => {
+    const channel = new MessageChannel();
+    const timeout = setTimeout(() => {
+      channel.port1.close();
+      reject(new Error('Worker unavailable'));
+    }, 2000);
+    channel.port1.onmessage = (event) => {
+      clearTimeout(timeout);
+      channel.port1.close();
+      if (type === 'vault:video-view' && typeof event.data === 'boolean') resolve(event.data);
+      else if (type === 'vault:heartbeat' && Array.isArray(event.data?.downloads)) resolve(event.data.downloads.length > 0);
+      else reject(new Error('Unknown media activity'));
+    };
+    target.postMessage({ type }, [channel.port2]);
+  });
+};
+
+let checking: Promise<boolean> | undefined;
+
+const tryUpdate = function () {
+  const active = sw.registration?.active;
+  if (!active || active === sw.serviceWorker) return Promise.resolve(false);
+  if (checking) return checking;
+  const check = async function () {
+    if (await queryActivity(active, 'vault:heartbeat')) return true;
+    if (!sw.navigator.locks) {
+      // An unresponsive tab must never be treated as idle.
+      const clients = await sw.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      const tabs = clients.filter((client) => client.frameType !== 'nested' && ['/', '/index.html'].includes(new URL(client.url).pathname));
+      if ((await Promise.all(tabs.map((tab) => queryActivity(tab, 'vault:video-view')))).some(Boolean)) return true;
+    }
+    await sw.skipWaiting();
+    return false;
+  };
+  // Every open video view and each download holds a shared lock across tabs.
+  const decide = async function () {
+    return sw.navigator.locks
+      ? sw.navigator.locks.request(mediaLock, { ifAvailable: true }, async (lock) => lock ? check() : true)
+      : check();
+  };
+  checking = decide().catch(() => false).finally(() => {
+    checking = undefined;
+  });
+  return checking;
+};
+
 sw.addEventListener('install', (event) => {
   event.waitUntil(
     (async () => {
       const paths = await (await fetch('/precache.json', { cache: 'no-store' })).json();
       const cache = await caches.open(cacheName);
       await cache.addAll(paths.map((path: string) => new Request(path, { cache: 'reload' })));
-      // Updates remain waiting until every tab using the previous worker has closed.
+      // Old app bundles cannot request activation themselves.
+      await tryUpdate();
     })()
   );
 });
@@ -45,6 +95,13 @@ const holdWorker = function (done: Promise<unknown>) {
 };
 
 sw.addEventListener('message', (event) => {
+  if (event.data?.type === 'vault:try-update') {
+    const source = event.source;
+    event.waitUntil(tryUpdate().then((busy) => {
+      if (busy) source?.postMessage({ type: 'vault:update-deferred' });
+    }));
+    return;
+  }
   if (event.data?.type === 'vault:heartbeat') {
     event.ports[0]?.postMessage({ downloads: [...activeDownloads.keys()] });
     event.waitUntil(holdWorker(Promise.all([...activeDownloads.values()].map((download) => download.done))));

@@ -22,7 +22,7 @@ afterEach(() => {
 
 test('registers a classic worker on HTTP localhost without requiring module-worker support', async () => {
   const register = vi.fn().mockResolvedValue(registration);
-  vi.stubGlobal('navigator', { serviceWorker: { register } });
+  vi.stubGlobal('navigator', { serviceWorker: { register, addEventListener: vi.fn() } });
   await import('../main');
   expect(register).toHaveBeenCalledExactlyOnceWith('/sw.js', { updateViaCache: 'none' });
   expect(location.protocol).toBe('http:');
@@ -44,7 +44,7 @@ test('reports the original registration error in the console and signals the UI'
 test('does not register a production worker in the development server', async () => {
   vi.stubEnv('PROD', false);
   const register = vi.fn();
-  vi.stubGlobal('navigator', { serviceWorker: { register } });
+  vi.stubGlobal('navigator', { serviceWorker: { register, addEventListener: vi.fn() } });
   await import('../main');
   expect(register).not.toHaveBeenCalled();
   expect(console.error).not.toHaveBeenCalled();
@@ -52,7 +52,7 @@ test('does not register a production worker in the development server', async ()
 
 test('applies the saved theme before rendering the application', async () => {
   localStorage.setItem('videovault.theme', 'dark');
-  vi.stubGlobal('navigator', { serviceWorker: { register: vi.fn().mockResolvedValue(registration) } });
+  vi.stubGlobal('navigator', { serviceWorker: { register: vi.fn().mockResolvedValue(registration), addEventListener: vi.fn() } });
   const { createRoot } = await import('react-dom/client');
   vi.mocked(createRoot).mockImplementationOnce(() => {
     expect(document.documentElement).toHaveAttribute('data-theme', 'dark');

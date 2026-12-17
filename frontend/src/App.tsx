@@ -1,3 +1,4 @@
+import { updateDeferred } from './lib/workerRegistration';
 import { BatchImport } from './components/BatchImport';
 import { StorageManagement } from './components/StorageManagement';
 import { OfflineBadge } from './components/OfflineVideo';
@@ -550,7 +551,7 @@ const Application = function () {
     const workerWarning = () => setWorkerWarning(true);
 
     const workerUpdate = function () {
-      setWorkerUpdate(true);
+      setWorkerUpdate(updateDeferred());
     };
 
     const storage = (event: StorageEvent) => {
@@ -578,12 +579,7 @@ const Application = function () {
     window.addEventListener('vault:worker-error', workerWarning);
 
     window.addEventListener('vault:worker-update', workerUpdate);
-    void navigator.serviceWorker
-      ?.getRegistration?.()
-      .then((registration) => {
-        if (registration?.waiting && registration.active) setWorkerUpdate(true);
-      })
-      .catch(() => {});
+    workerUpdate();
 
     window.addEventListener('storage', storage);
 
@@ -662,8 +658,8 @@ const Application = function () {
       {workerUpdate && (
         <p className="notice" role="status">
           {t(
-            `Update verfügbar. Schließe nach Abschluss deiner Downloads alle '${config?.app.title ?? 'VideoVault'}' Tabs und öffne die App erneut.`,
-            `Update available. After your downloads finish, close all '${config?.app.title ?? 'VideoVault'}' tabs and reopen the app.`
+            `Update verfügbar. ${config?.app.title ?? 'VideoVault'} wird automatisch aktualisiert, sobald alle Videoansichten geschlossen und alle Downloads abgeschlossen sind.`,
+            `Update available. ${config?.app.title ?? 'VideoVault'} will update automatically once all video views are closed and all downloads have finished.`
           )}
         </p>
       )}

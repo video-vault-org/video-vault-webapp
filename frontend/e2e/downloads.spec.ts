@@ -66,22 +66,24 @@ test('a streamed download survives the Firefox idle window and the extended fetc
   expect(await page.evaluate(() => (window as unknown as { downloadProbe: { messages: { status?: string }[] } }).downloadProbe.messages.at(-1)?.status)).toBe('complete');
 });
 
-test('a new worker waits for all controlled tabs instead of truncating an active download', async ({ page, context }) => {
+test('a second tab defers the update until a download completes and then activates without closing tabs', async ({ page, context }) => {
   const source = await (await page.request.get('/sw.js')).text();
   await context.route('**/sw.js?regression=next', (route) => route.fulfill({ contentType: 'text/javascript', body: source + '\n// regression update\n' }));
-  await host(page, { delay: 1000 });
+  await host(page, { delay: 3000 });
   const other = await context.newPage();
-  await other.goto('/download-regression');
+  await other.goto('/');
+  await other.waitForFunction(() => navigator.serviceWorker.controller?.state === 'activated');
   const pending = page.waitForEvent('download');
   await page.click('#download');
   const download = await pending;
-  await page.evaluate(async () => {
+  await other.evaluate(async () => {
     await navigator.serviceWorker.register('/sw.js?regression=next');
   });
   await expect.poll(() => page.evaluate(async () => (await navigator.serviceWorker.getRegistration())?.waiting?.state)).toBe('installed');
+  await expect(other.getByText('Update verfügbar.', { exact: false })).toBeVisible();
   expect(await download.failure()).toBeNull();
   expect((await stat((await download.path())!)).size).toBe(16 * 1024 ** 2);
-  await page.close();
-  expect(await other.evaluate(async () => Boolean((await navigator.serviceWorker.getRegistration())?.waiting))).toBe(true);
+  await other.waitForFunction(() => navigator.serviceWorker.controller?.scriptURL.endsWith('?regression=next'));
+  await expect(other.getByText('Update verfügbar.', { exact: false })).toHaveCount(0);
   await other.close();
 });

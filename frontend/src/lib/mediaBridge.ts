@@ -1,3 +1,4 @@
+import { mediaLock } from './mediaActivity';
 import { openMedia } from './ranges';
 import { downloadDiagnostic, type DownloadPhase, type DownloadReason } from './downloadErrors';
 import type { Keys, PlainVideo } from './types';
@@ -154,7 +155,7 @@ const ensureHeartbeat = function () {
 };
 
 /** Renews server authorization before each native streamed download while its video overlay remains open. */
-const startDownload = async function (url: string) {
+const launchDownload = async function (url: string) {
   const target = new URL(url, location.origin);
   const mediaId = target.pathname.split('/')[2];
   const item = media.get(mediaId);
@@ -183,6 +184,25 @@ const startDownload = async function (url: string) {
     }
     throw error;
   }
+};
+
+// Hold a shared lock from before renewal through completion, including cancellation and failures.
+const startDownload = async function (url: string) {
+  if (!navigator.locks) return launchDownload(url);
+  return new Promise<void>((resolve, reject) => {
+    void navigator.locks.request(mediaLock, { mode: 'shared' }, async () => {
+      await launchDownload(url);
+      resolve();
+      if (!snapshot.some(active)) return;
+      await new Promise<void>((done) => {
+        const unsubscribe = subscribeDownloads(() => {
+          if (snapshot.some(active)) return;
+          unsubscribe();
+          done();
+        });
+      });
+    }).catch(reject);
+  });
 };
 
 const installMediaBridge = function () {
@@ -239,6 +259,11 @@ const installMediaBridge = function () {
 
   const changed = function () {
     if (!media.size) return;
+    const controller = navigator.serviceWorker.controller;
+    if (controller && !snapshot.some(active)) {
+      for (const item of media.values()) item.worker = controller;
+      return;
+    }
     for (const job of downloads.values()) if (active(job)) finishDownload(job, 'error', 'worker-changed');
     for (const item of media.values()) item.dispose();
     media.clear();

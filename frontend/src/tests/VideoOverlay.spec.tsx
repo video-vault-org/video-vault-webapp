@@ -1,6 +1,7 @@
 import { beforeEach, expect, test, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { VideoOverlay } from '../components/VideoOverlay';
+import { videoViewOpen } from '../lib/mediaActivity';
 import { mediaUrl, startDownload, type DownloadState } from '../lib/mediaBridge';
 import { LanguageProvider } from '../lib/ui';
 import type { Keys, User } from '../lib/types';
@@ -50,4 +51,39 @@ test('shows an asynchronous download authorization failure inside the video dial
   fireEvent.click(await screen.findByRole('link', { name: 'Herunterladen' }));
   expect(await screen.findByText('Download konnte nicht gestartet werden.')).toBeVisible();
   expect(startDownload).toHaveBeenCalledWith('/__media/current/v1/owner');
+});
+
+test('holds the shared update lock during player setup and pauses until the view unmounts', async () => {
+  let held: Promise<void> | undefined;
+  const request = vi.fn((_name, _options, callback) => {
+    held = callback();
+    return held;
+  });
+  const original = Object.getOwnPropertyDescriptor(navigator, 'locks');
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: { request } });
+  try {
+    const view = render(
+      <LanguageProvider>
+        <VideoOverlay video={video} config={config} keys={{} as Keys} user={{} as User} close={vi.fn()} edit={vi.fn()} removed={vi.fn()} />
+      </LanguageProvider>
+    );
+    expect(request).toHaveBeenCalledWith('vault:downloads', { mode: 'shared' }, expect.any(Function));
+    expect(videoViewOpen()).toBe(true);
+    const released = vi.fn();
+    void held!.then(released);
+    await screen.findByRole('link', { name: 'Herunterladen' });
+    const player = view.container.querySelector('video')!;
+    fireEvent.play(player);
+    fireEvent.pause(player);
+    fireEvent.ended(player);
+    await Promise.resolve();
+    expect(released).not.toHaveBeenCalled();
+    view.unmount();
+    await held;
+    expect(released).toHaveBeenCalledOnce();
+    expect(videoViewOpen()).toBe(false);
+  } finally {
+    if (original) Object.defineProperty(navigator, 'locks', original);
+    else Reflect.deleteProperty(navigator, 'locks');
+  }
 });

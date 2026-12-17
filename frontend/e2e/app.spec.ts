@@ -428,15 +428,10 @@ test('updates cached branding without rebuilding, preserves unrelated caches and
   await page.evaluate(async () => {
     await (await navigator.serviceWorker.getRegistration())!.update();
   });
-  await expect.poll(() => page.evaluate(async () => (await navigator.serviceWorker.getRegistration())?.waiting?.state)).toBe('installed');
-  await expect(page.getByText('Update verfügbar.', { exact: false })).toBeVisible();
   const context = page.context();
-  await page.close();
-  await new Promise((resolve) => setTimeout(resolve, 1000));
-  page = await context.newPage();
-  await page.goto('/');
+  await expect.poll(() => page.evaluate(async () => (await caches.keys()).find((name) => name.startsWith('vault-shell-'))), { timeout: 15000 }).toContain(version);
+  await expect(page.getByText('Update verfügbar.', { exact: false })).toHaveCount(0);
   await page.waitForFunction(() => navigator.serviceWorker.controller?.state === 'activated');
-  await expect.poll(() => page.evaluate(async () => (await caches.keys()).find((name) => name.startsWith('vault-shell-')))).toContain(version);
   expect(await page.evaluate(() => caches.has('branding-unrelated'))).toBe(true);
   expect(await page.evaluate(async (name) => (await caches.keys()).includes(name!), first)).toBe(false);
   const replacement = await page.evaluate(async () =>
@@ -678,4 +673,37 @@ test('editors can estimate and complete existing videos without repeated writes'
   await start.click();
   await expect(page.getByText('Keine passenden Videos.')).toBeVisible();
   expect(updates).toHaveLength(3);
+});
+
+test('a paused video in another tab blocks activation until the video view closes', async ({ page, context }) => {
+  await login(page, 'reader');
+  await page.getByRole('button', { name: 'Mehr Details', exact: true }).first().click();
+  const player = page.locator('video');
+  await expect(player).toBeVisible();
+  await player.evaluate(async (video: HTMLVideoElement) => {
+    await video.play();
+    video.pause();
+  });
+  const other = await context.newPage();
+  await other.goto('/');
+  await other.getByLabel('Passwort', { exact: true }).fill('VaultTesting123!');
+  await other.getByRole('button', { name: 'Entsperren', exact: true }).click();
+  await expect(other.getByRole('heading', { name: 'Ein Sommer am See', exact: true })).toBeVisible();
+  await other.evaluate(async () => {
+    await navigator.serviceWorker.register('/sw.js?regression=paused');
+  });
+  const notice = other.getByText(/sobald alle Videoansichten geschlossen/);
+  await expect(notice).toBeVisible({ timeout: 15000 });
+  expect(await other.evaluate(async () => (await navigator.serviceWorker.getRegistration())?.waiting?.state)).toBe('installed');
+  await page.bringToFront();
+  await player.evaluate(async (video: HTMLVideoElement) => {
+    video.currentTime = 1;
+    await video.play();
+  });
+  await expect.poll(() => player.evaluate((video: HTMLVideoElement) => video.currentTime)).toBeGreaterThan(1);
+  await page.getByRole('dialog').getByRole('button', { name: 'Schließen', exact: true }).click();
+  await other.bringToFront();
+  await other.waitForFunction(() => navigator.serviceWorker.controller?.scriptURL.endsWith('?regression=paused'));
+  await expect(notice).toHaveCount(0);
+  await expect(other.getByRole('heading', { name: 'Ein Sommer am See', exact: true })).toBeVisible();
 });

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { mediaUrl, clearMedia, installMediaBridge, startDownload, downloadSnapshot } from '../lib/mediaBridge';
+import { mediaUrl, clearMedia, installMediaBridge, startDownload, cancelDownload, downloadSnapshot } from '../lib/mediaBridge';
 import { openMedia } from '../lib/ranges';
 import { DownloadError } from '../lib/downloadErrors';
 import { errorText } from '../lib/ui';
@@ -327,4 +327,28 @@ test('closing the overlay during authorization prevents a late download start', 
   await starting;
   expect(document.querySelector('iframe')).toBeNull();
   expect(downloadSnapshot()[0]).toMatchObject({ status: 'cancelled', reason: 'overlay-closed' });
+});
+
+test('holds the cross-tab download lock from renewal until cancellation and rebinds an idle player', async () => {
+  const cleanup = installMediaBridge();
+  const view = await mediaUrl(video, keys);
+  controller = { state: 'activated', postMessage: vi.fn() };
+  listeners.get('controllerchange')!();
+  let held: Promise<void> | undefined;
+  const request = vi.fn((_key, _options, callback) => {
+    held = callback();
+    return held;
+  });
+  Object.defineProperty(navigator, 'locks', { value: { request }, configurable: true });
+  await startDownload(view.url);
+  expect(request).toHaveBeenCalledWith('vault:downloads', { mode: 'shared' }, expect.any(Function));
+  const released = vi.fn();
+  void held!.then(released);
+  await Promise.resolve();
+  expect(released).not.toHaveBeenCalled();
+  cancelDownload(downloadSnapshot()[0].id);
+  await held;
+  expect(controller.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'vault:abort-download' }));
+  expect(released).toHaveBeenCalledOnce();
+  cleanup();
 });

@@ -1,11 +1,14 @@
 import { beforeEach, expect, test, vi } from 'vitest';
 import { render, screen, waitFor, act, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { updateDeferred } from '../lib/workerRegistration';
 import App from '../App';
 import { config, video } from './fixtures';
 import { BOOTSTRAP, SESSION, clearSession } from '../lib/api';
 import * as cache from '../lib/cache';
 import { createKeys, passwordAttributes, unlock, verify, decryptText, loginHash } from '../lib/crypto';
+
+vi.mock('../lib/workerRegistration', () => ({ updateDeferred: vi.fn(() => false) }));
 
 vi.mock('../lib/crypto', async () => {
   const actual = await vi.importActual('../lib/crypto');
@@ -79,12 +82,15 @@ test.each(['de', 'en'])('uses the configured application title in the worker upd
   render(<App />);
   await screen.findByText('Familie & Freunde');
   if (language === 'en') fireEvent.click(screen.getByRole('button', { name: 'Sprache wechseln' }));
+  vi.mocked(updateDeferred).mockReturnValueOnce(true);
   act(() => window.dispatchEvent(new Event('vault:worker-update')));
   expect(screen.getByRole('status')).toHaveTextContent(
     language === 'de'
-      ? 'Update verfügbar. Schließe nach Abschluss deiner Downloads alle \'Familie & Freunde\' Tabs und öffne die App erneut.'
-      : 'Update available. After your downloads finish, close all \'Familie & Freunde\' tabs and reopen the app.'
+      ? 'Update verfügbar. Familie & Freunde wird automatisch aktualisiert, sobald alle Videoansichten geschlossen und alle Downloads abgeschlossen sind.'
+      : 'Update available. Familie & Freunde will update automatically once all video views are closed and all downloads have finished.'
   );
+  act(() => window.dispatchEvent(new Event('vault:worker-update')));
+  expect(screen.queryByRole('status')).toBeNull();
 });
 
 test('logs in, loads since=0, stores ciphertext only and grays out forbidden actions', async () => {

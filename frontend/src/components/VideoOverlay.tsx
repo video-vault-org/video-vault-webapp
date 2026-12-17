@@ -1,5 +1,6 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import type { Bootstrap, Keys, PlainVideo, User } from '../lib/types';
+import { holdVideoView } from '../lib/mediaActivity';
 import { mediaUrl, startDownload, subscribeDownloads, downloadSnapshot } from '../lib/mediaBridge';
 import { json } from '../lib/api';
 import { formatValue } from '../lib/catalog';
@@ -63,6 +64,8 @@ const VideoOverlay = function ({
     'Das Schließen dieser Ansicht bricht den Download ab. Trotzdem schließen?',
     'Closing this view cancels the download. Close anyway?'
   );
+
+  useLayoutEffect(holdVideoView, []);
 
   useEffect(() => {
     if (!downloading) return;
