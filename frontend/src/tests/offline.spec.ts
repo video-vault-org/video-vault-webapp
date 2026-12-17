@@ -201,7 +201,8 @@ test('duration alone preserves an existing fingerprint and estimates only the pr
   expect(plan.bytes).toBe(0);
   expect(plan.extra).toBe(cipher.length);
   const handler = vi.mocked(request).getMockImplementation()!;
-  const failed = vi.fn(), saved = vi.fn();
+  const failed = vi.fn(),
+    saved = vi.fn();
   vi.doMock('../lib/compatibility', () => ({ inspectSource: async () => ({ duration: 123.5 }) }));
   try {
     vi.mocked(request).mockImplementation(async (path, init) => {
@@ -212,6 +213,56 @@ test('duration alone preserves an existing fingerprint and estimates only the pr
     await checkArchive(keys, signal, vi.fn(), failed, { plan, current: vi.fn(), saved });
     expect(failed).not.toHaveBeenCalled();
     expect(saved).toHaveBeenCalledOnce();
+  } finally {
+    vi.doUnmock('../lib/compatibility');
+  }
+});
+
+test('reports the failing duration range and HTTP status without logging private data', async () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const plan = await planArchive({ full: false, duration: true, fingerprint: false }, controller.signal, vi.fn());
+  const handler = vi.mocked(request).getMockImplementation()!;
+  vi.mocked(request).mockImplementation(async (path, init) => {
+    if (new Headers(init?.headers).get('Range')?.startsWith('bytes=40-'))
+      throw Object.assign(new Error('private URL and title'), { status: 503, name: 'private name' });
+    return handler(path, init);
+  });
+  const failed = vi.fn(),
+    saved = vi.fn();
+  await checkArchive(keys, controller.signal, vi.fn(), failed, { plan, current: vi.fn(), saved });
+  expect(failed).toHaveBeenCalledWith(video.videoId, 'duration');
+  expect(saved).not.toHaveBeenCalled();
+  expect(log).toHaveBeenCalledExactlyOnceWith('Video duration analysis failed', {
+    videoNumber: 1,
+    stage: 'read-video',
+    phase: 'request',
+    reason: 'http',
+    httpStatus: 503,
+    errorName: 'UnknownError',
+    requestedRange: { from: 0, to: plain.length - 1 },
+    prefixBytes: 0,
+    fileBytes: plain.length
+  });
+});
+
+test('distinguishes a missing duration from cancellation without logging a cancelled analysis', async () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const abort = new AbortController();
+  const plan = await planArchive({ full: false, duration: true, fingerprint: false }, abort.signal, vi.fn());
+  const inspectSource = vi.fn().mockResolvedValueOnce({}).mockImplementationOnce(() => {
+    abort.abort();
+    abort.signal.throwIfAborted();
+  });
+  vi.doMock('../lib/compatibility', () => ({ inspectSource }));
+  try {
+    const run = function () {
+      return checkArchive(keys, abort.signal, vi.fn(), vi.fn(), { plan, current: vi.fn(), saved: vi.fn() });
+    };
+
+    await run();
+    expect(log).toHaveBeenCalledWith('Video duration analysis failed', expect.objectContaining({ stage: 'invalid-duration' }));
+    await expect(run()).rejects.toMatchObject({ name: 'AbortError' });
+    expect(log).toHaveBeenCalledOnce();
   } finally {
     vi.doUnmock('../lib/compatibility');
   }

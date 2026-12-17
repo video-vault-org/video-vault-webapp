@@ -14,20 +14,27 @@ class DownloadError extends Error {
 }
 
 /** Never include exception messages, stacks, URLs, arbitrary properties or media/account data. */
-const downloadDiagnostic = function (error: unknown, phase: DownloadPhase, reason: DownloadReason, receivedBytes: number, expectedBytes: number) {
+const mediaErrorDetails = function (error: unknown) {
   const original = error instanceof DownloadError ? error.cause : error;
   const name = original instanceof Error || original instanceof DOMException ? original.name : 'UnknownError';
   const allowedNames = ['Error', 'TypeError', 'RangeError', 'AbortError', 'NetworkError', 'OperationError', 'DataError', 'InvalidAccessError', 'InvalidStateError', 'NotSupportedError', 'SecurityError', 'TimeoutError', 'DataCloneError'];
   const status = typeof original === 'object' && original !== null && 'status' in original ? original.status : undefined;
   const httpStatus = typeof status === 'number' && Number.isInteger(status) && status >= 400 && status <= 599 ? status : undefined;
   return {
-    phase: error instanceof DownloadError ? error.phase : phase,
-    reason: httpStatus !== undefined ? 'http' : error instanceof DownloadError ? error.reason : reason,
     errorName: allowedNames.includes(name) ? name : 'UnknownError',
-    ...(httpStatus !== undefined ? { httpStatus } : {}),
+    ...(httpStatus !== undefined ? { httpStatus } : {})
+  };
+};
+
+const downloadDiagnostic = function (error: unknown, phase: DownloadPhase, reason: DownloadReason, receivedBytes: number, expectedBytes: number) {
+  const details = mediaErrorDetails(error);
+  return {
+    phase: error instanceof DownloadError ? error.phase : phase,
+    reason: details.httpStatus !== undefined ? 'http' : error instanceof DownloadError ? error.reason : reason,
+    ...details,
     receivedBytes,
     expectedBytes
   };
 };
 
-export { DownloadError, downloadDiagnostic, type DownloadPhase, type DownloadReason };
+export { DownloadError, downloadDiagnostic, mediaErrorDetails, type DownloadPhase, type DownloadReason };

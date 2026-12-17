@@ -12,6 +12,7 @@ import {
   verify,
   WRAPPED
 } from './crypto';
+import { DownloadError, mediaErrorDetails } from './downloadErrors';
 import { fileFingerprint } from './fileFingerprint';
 import { cipherRange, openMedia, remoteCipher } from './ranges';
 import { TRANSFER_CHUNKS } from './transferSizing';
@@ -153,26 +154,65 @@ const planArchive = async function (
 };
 
 /** Keep only the opening bytes from a full pass. Other MediaInfo seeks use authenticated, bounded ranges. */
-const durationOf = async function (video: Video, keys: Keys, signal: AbortSignal, prefix: Uint8Array, length?: number) {
+const durationOf = async function (
+  video: Video,
+  keys: Keys,
+  signal: AbortSignal,
+  prefix: Uint8Array,
+  length: number | undefined,
+  videoNumber: number
+) {
   let source: Awaited<ReturnType<typeof openMedia>> | undefined;
   let remaining = probeLimit - WRAPPED;
+  let stage = 'open-media';
+  let requestedRange: { from: number; to: number } | undefined;
   try {
     const size = length ?? (source = await openMedia(video, keys, undefined, signal)).size;
-    if (!prefix.length && encryptedFileSize(size) <= probeLimit && source) prefix = await source.read(0, size - 1);
+    if (!prefix.length && encryptedFileSize(size) <= probeLimit && source) {
+      stage = 'read-video';
+      requestedRange = { from: 0, to: size - 1 };
+      prefix = await source.read(0, size - 1);
+    }
+    stage = 'load-mediainfo';
     const { inspectSource } = await import('./compatibility');
+    stage = 'analyze';
     const report = await inspectSource(size, async (count, offset) => {
       signal.throwIfAborted();
       const end = Math.min(offset + count, size);
       if (end <= prefix.length) return prefix.slice(offset, end);
+      requestedRange = { from: offset, to: end - 1 };
+      stage = 'open-media';
       source ??= await openMedia(video, keys, undefined, signal);
+      stage = 'size-mismatch';
       if (source.size !== size) throw new Error('size');
+      stage = 'calculate-range';
       const r = cipherRange(offset, end - 1, encryptedFileSize(size));
       remaining -= r.to - r.from + 1;
+      stage = 'probe-limit';
       if (remaining < 0) throw new Error('probe limit');
-      return source.read(offset, end - 1);
+      stage = 'read-video';
+      const data = await source.read(offset, end - 1);
+      stage = 'analyze';
+      return data;
     });
+    stage = 'invalid-duration';
     if (!report.duration || !Number.isFinite(report.duration) || report.duration <= 0) throw new Error('duration');
     return report.duration;
+  } catch (error) {
+    if (!signal.aborted) {
+      const details = mediaErrorDetails(error);
+      console.error('Video duration analysis failed', {
+        videoNumber,
+        stage,
+        ...details,
+        ...(error instanceof DownloadError ? { phase: error.phase, reason: details.httpStatus ? 'http' : error.reason } : {}),
+        fileBytes: length ?? source?.size,
+        prefixBytes: prefix.length,
+        ...(stage === 'read-video' || stage === 'calculate-range' || stage === 'probe-limit' ? { requestedRange } : {}),
+        ...(stage === 'probe-limit' ? { probeLimitBytes: probeLimit, excessBytes: -remaining } : {})
+      });
+    }
+    throw error;
   } finally {
     source?.dispose();
   }
@@ -259,7 +299,7 @@ const checkArchive = async function (
       }
       if (duration) {
         try {
-          meta.__duration = await durationOf(video, keys, signal, prefix, length);
+          meta.__duration = await durationOf(video, keys, signal, prefix, length, index + 1);
         } catch {
           signal.throwIfAborted();
           failed(video.videoId, 'duration');
