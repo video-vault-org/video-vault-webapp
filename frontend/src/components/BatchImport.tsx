@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../lib/api';
 import { readFolder, type ImportRow } from '../lib/folderImport';
-import type { Bootstrap, Keys, PlainVideo } from '../lib/types';
+import type { Bootstrap, Keys, MetaField, PlainVideo } from '../lib/types';
 import { Dialog, ErrorMessage, errorText, useLanguage } from '../lib/ui';
 import type { UploadProgress as Progress } from '../lib/uploadFiles';
 import { createVideo, DuplicateVideo } from '../lib/videoUpload';
@@ -15,6 +15,22 @@ interface BatchProps {
   close: () => void;
   saved: () => Promise<void>;
 }
+
+const exampleMetadata = function (fields: MetaField[], text: string) {
+  const examples = {
+    text: [text + ' 1', text + ' 2'],
+    number: [1, 2],
+    boolean: [true, false],
+    date: ['2026-01-02', '2026-01-03'],
+    datetime: ['2026-01-02T14:30:00Z', '2026-01-03T09:00:00Z']
+  };
+  return Object.fromEntries(
+    fields.map((field) => {
+      const values = field.options ?? examples[field.type];
+      return [field.key, field.multiple ? values.slice(0, 2) : values[0]];
+    })
+  );
+};
 
 const BatchImport = function ({ config, namespace, keys, videos, close, saved }: BatchProps) {
   const { t } = useLanguage();
@@ -131,12 +147,12 @@ const BatchImport = function ({ config, namespace, keys, videos, close, saved }:
             {JSON.stringify(
               [
                 {
-                  title: 'Holiday',
+                  title: t('Urlaub', 'Holiday'),
                   description: '',
-                  recorded: '2026-01-02',
+                  recorded: config.meta.recorded.withTime ? '2026-01-02T14:30:00Z' : '2026-01-02',
                   videoFile: 'clip.mp4',
                   thumbnailFile: 'cover.webp',
-                  meta: {}
+                  meta: exampleMetadata(config.meta.fields, t('Beispiel', 'Example'))
                 }
               ],
               null,
@@ -145,8 +161,8 @@ const BatchImport = function ({ config, namespace, keys, videos, close, saved }:
           </pre>
           <small>
             {t(
-              'In meta die konfigurierten Feldschlüssel verwenden. Alternativ: titel, persons, year und tags auf oberster Ebene. Mehrfachwerte bei persons und tags mit Zeilenumbrüchen trennen.',
-              'Use configured field keys in meta. Alternatively, supply top-level titel, persons, year and tags. Separate multiple persons and tags with line breaks.'
+              'Trage Metadaten unter „meta“ mit den Feldschlüsseln aus dem Beispiel ein. Verwende für Mehrfachwerte ein JSON-Array, auch bei nur einem Wert.',
+              'Enter metadata under “meta” using the field keys shown in the example. Use a JSON array for multi-value fields, even for a single value.'
             )}
           </small>
         </details>

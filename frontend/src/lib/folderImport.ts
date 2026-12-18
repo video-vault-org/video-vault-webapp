@@ -4,38 +4,20 @@ import type { Draft } from './videoUpload';
 
 type ImportRow = { name: string; draft?: Draft; error?: 'media' | 'fields' | 'invalid' };
 
-const aliases: Record<string, string[]> = {
-  persons: ['persons', 'person', 'people', 'personen'],
-  year: ['year', 'jahr'],
-  tags: ['tags', 'tag', 'schlagworte', 'schlagwörter', 'keywords']
-};
+const rowKeys = new Set(['title', 'description', 'recorded', 'videoFile', 'thumbnailFile', 'meta']);
 
 const metadataOf = function (row: Record<string, unknown>, fields: MetaField[]) {
-  const values: Record<string, unknown> = {};
-  if (row.meta !== undefined) {
-    if (!row.meta || typeof row.meta !== 'object' || Array.isArray(row.meta)) throw new Error('fields');
-    for (const [key, value] of Object.entries(row.meta)) {
-      if (!fields.some((field) => field.key === key)) throw new Error('fields');
-      values[key] = value;
-    }
+  // Reject misplaced fields instead of silently discarding metadata during import.
+  if (Object.keys(row).some((key) => !rowKeys.has(key))) throw new Error('fields');
+  const meta = row.meta === undefined ? {} : row.meta;
+  if (!meta || typeof meta !== 'object' || Array.isArray(meta)) throw new Error('fields');
+  for (const [key, value] of Object.entries(meta)) {
+    const field = fields.find((candidate) => candidate.key === key);
+    if (!field || field.multiple !== Array.isArray(value)) throw new Error('fields');
+    const type = field.type === 'number' || field.type === 'boolean' ? field.type : 'string';
+    if (Array.isArray(value) && value.some((entry) => typeof entry !== type)) throw new Error('fields');
   }
-  for (const [key, names] of Object.entries(aliases)) {
-    if (!(key in row)) continue;
-    const matches = fields.filter((field) =>
-      [field.key, field.name.de, field.name.en].some((name) => names.includes(name.trim().toLowerCase()))
-    );
-    if (matches.length !== 1 || Object.hasOwn(values, matches[0].key)) throw new Error('fields');
-    const field = matches[0];
-    const raw = row[key];
-    values[field.key] =
-      field.multiple && typeof raw === 'string'
-        ? raw
-            .split(/\r?\n/)
-            .map((text) => text.trim())
-            .filter(Boolean)
-        : raw;
-  }
-  return validateMetadata(fields, values);
+  return validateMetadata(fields, meta as Record<string, unknown>);
 };
 
 /** Paths are looked up only in the explicitly selected folder. Never fetch manifest URLs. */
@@ -59,7 +41,7 @@ const readFolder = async function (selected: File[], fields: MetaField[]): Promi
       !/^image\/(jpeg|png|webp)$/.test(thumbnail.type)
     )
       return { name, error: 'media' };
-    const title = row.titel ?? row.title;
+    const title = row.title;
     const description = row.description ?? '';
     if (
       typeof title !== 'string' ||

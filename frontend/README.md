@@ -67,12 +67,14 @@ Editors can select a folder containing a root-level `videos.json` array and the 
     "description": "00:00 Arrival\n00:45 Swimming",
     "videoFile": "clips/lake.mp4",
     "thumbnailFile": "covers/lake.jpg",
-    "meta": {}
+    "meta": { "location": "Lake Geneva", "activities": ["Swimming", "Hiking"] }
   }
 ]
 ```
 
-Use keys and values from your metadata configuration and include all required fields. The importer also accepts `titel` for `title` and maps top-level `persons`, `tags` and `year` to matching configured fields. Use newline-separated strings for multiple names or tags in this format. Review errors per row. The importer skips recognized duplicates and continues with the remaining files.
+Use `title` for the video title. Put all custom fields inside `meta`. The example assumes a text field called `location` and a multi-value text field called `activities`. The **Import folder** dialog generates a sample for your archive with the actual field keys, types and dropdown choices. Include all required fields. Use JSON arrays for multi-value fields, even for one value. Use JSON numbers and booleans without quotes, and ISO strings for dates and times. If no fields are configured, use `"meta": {}`.
+
+Review errors per row. The importer skips recognized duplicates and continues with the remaining files.
 
 ## Storage and security
 
