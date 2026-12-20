@@ -21,8 +21,12 @@ test('external workflow actions use immutable commit references', async () => {
 
 test('Docker code and integrity metadata are immutable to the runtime user', async () => {
   const dockerfile = await readFile(new URL('Dockerfile', root), { encoding: 'utf8' });
-  assert.match(dockerfile, /NODE_BUILD_IMAGE=node:26-bookworm@sha256:[a-f0-9]{64}/);
-  assert.match(dockerfile, /NODE_RUNTIME_IMAGE=node:26-bookworm-slim@sha256:[a-f0-9]{64}/);
+  const build = dockerfile.match(/^FROM node:(26\.\d+\.\d+)-bookworm@sha256:[a-f0-9]{64} AS build-base$/m);
+  const runtime = dockerfile.match(/^FROM node:(26\.\d+\.\d+)-bookworm-slim@sha256:[a-f0-9]{64} AS runtime$/m);
+  assert.ok(build && runtime, 'Pin both Node images directly in FROM for Dependabot');
+  assert.equal(build[1], runtime[1], 'Build and runtime must use the same Node version');
+  assert.match(dockerfile, /^FROM build-base AS build$/m);
+  assert.match(dockerfile, /^FROM build-base AS dependencies$/m);
   assert(!dockerfile.includes('--chown=node:node /build/public'));
   assert.match(dockerfile, /chmod -R a-w public\s/);
   assert(!/chown node:node public/.test(dockerfile));

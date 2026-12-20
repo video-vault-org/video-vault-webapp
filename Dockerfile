@@ -1,7 +1,6 @@
-ARG NODE_BUILD_IMAGE=node:26-bookworm@sha256:893ea48106e988a5f91e69629d6472600daa9d0494adf7db87eb0b886ce82255
-ARG NODE_RUNTIME_IMAGE=node:26-bookworm-slim@sha256:0042e17d232a87a2cd485be1da7900fca4d10a4ad11b29e9285da1d2e54798c9
+FROM node:26.15.1-bookworm@sha256:46b1474ea201f33d5e7e48161021d9951de265d886ec0e638ebfb430ac3e84be AS build-base
 
-FROM ${NODE_BUILD_IMAGE} AS build
+FROM build-base AS build
 WORKDIR /build
 COPY package.json package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --ignore-scripts --no-audit --no-fund && npm rebuild argon2 esbuild
@@ -15,13 +14,13 @@ COPY img/default.* ./img/
 RUN npm run build
 
 # Native modules are installed for the target CPU and the same Debian/glibc as the runtime.
-FROM ${NODE_BUILD_IMAGE} AS dependencies
+FROM build-base AS dependencies
 WORKDIR /dependencies
 ENV NODE_ENV=production
 COPY package.json package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --ignore-scripts --no-audit --no-fund && npm rebuild argon2
 
-FROM ${NODE_RUNTIME_IMAGE} AS runtime
+FROM node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS runtime
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \
     VIDEO_VAULT_PORT=3210 \
